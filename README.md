@@ -267,12 +267,34 @@ exit 0 means the site matches.
 
 Stays manual:
 
-- Secrets: set them as repo or organization secrets (the script lists what is missing).
+- Secrets: `scripts/onboard-secrets.sh <owner>/<repo> --like <fleet repo> --apply` sets the missing ones, see below.
 - Renovate: add the repo to `repositories` in `netliferesearch/renovate` `config.js`.
 - The GitHub App installation must include the repo.
 - Review `scripts/scrub.sql` against the site's own tables, and add `.netlife/scrub.sql` for site-specific
   ones, before the first snapshot runs.
 - Confirm the host deploys from `main` (Craft Cloud, Forge or Servebolt side).
+
+### Setting the secrets
+
+`scripts/onboard-secrets.sh` lists a repo's fleet secrets and variables and, with `--apply`, sets the
+missing ones. A secret that is already set is never read or replaced. Run it in your own terminal.
+
+```bash
+scripts/onboard-secrets.sh Feedsystem/site                              # dry run
+FLEET_OP_ITEM="op://<vault>/<item>" scripts/onboard-secrets.sh Feedsystem/site --like Feedsystem/nfi --apply
+```
+
+| Kind | Names | Where the value comes from |
+| --- | --- | --- |
+| shared | `FORGE_API_TOKEN`, `PREVIEW_BASIC_AUTH_PASSWORD`, `SNAPSHOT_READ_KEY`, `SNAPSHOT_READ_SECRET`, `SNAPSHOT_WRITE_KEY`, `SNAPSHOT_WRITE_SECRET` | the 1Password item named by `FLEET_OP_ITEM` (one field per secret name), otherwise a hidden prompt, where an answer starting with `op://` is read as a 1Password secret reference |
+| generated | `PREVIEW_SECRET`, `SOURCE_DB_PASSWORD`, `SOURCE_SSH_KEY` | made by the script and kept nowhere else; a lost one is replaced by a new run |
+| asked | `SOURCE_DB_HOST`, `SOURCE_DB_NAME`, `SOURCE_DB_USER`, `SOURCE_SSH_HOST`, `SOURCE_SSH_USER` | prompts with defaults (`127.0.0.1`, `snapshot_<repo name>` so sites on one database server never share a user, `forge`) |
+| variables | `FORGE_ORG`, `FORGE_PREVIEW_SERVER_ID` | copied from the `--like` repo |
+
+The generated database password and SSH public key must be installed on the production server. The
+script writes the user name, password and database for Forge's database page, the equivalent `CREATE USER` statement, and the public key to a file only you can read and prints its
+path. For Craft Cloud sites (`--host cloud`) it handles the shared secrets only. As organization
+secrets the shared six would not need setting per repo; that takes an organization admin.
 
 ## Back-merge to develop
 
@@ -303,6 +325,7 @@ scripts/snapshot.sh     dump, scrub, upload
 scripts/scrub.sql       anonymization applied to the throwaway copy, never to the source
 scripts/onboard.sh      onboard a site or report its drift (dry run by default)
 scripts/onboard-files.sh  local file checks for onboard.sh
+scripts/onboard-secrets.sh  set a site's missing secrets and variables (dry run by default)
 scripts/manifest.sh     resolve .netlife/fleet.json with defaults into KEY=value lines
 fleet.schema.json       JSON Schema for .netlife/fleet.json
 .github/workflows/verify.yml     reusable verify workflow for site repos
