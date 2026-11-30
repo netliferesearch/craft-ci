@@ -62,6 +62,8 @@ runs:
         else touch .env; fi
         key="${SECURITY_KEY:-$(openssl rand -hex 32)}"
         {
+          # An example file without a final newline would swallow the first line appended here.
+          echo
           echo "CRAFT_ENVIRONMENT=$CRAFT_ENV"
           echo "ENVIRONMENT=$CRAFT_ENV"
           echo "CRAFT_DEV_MODE=false"
