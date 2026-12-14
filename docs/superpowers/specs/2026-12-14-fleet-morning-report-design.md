@@ -153,7 +153,10 @@ exists, the Slack message gains one link to `/ci`.
 
 ## After this
 
-1. Retry in craft-ci on tool downloads (NLF-2916), which removes the `transient` class from most reports.
+1. Retry on transient failures (NLF-2916), decided after the ten working days. Six of about 160 Verify
+   attempts since 1 Oct were transient, in three incidents. Claude Tag attaches repos as read or push
+   only, so the agent stays read-only; the route is a workflow in each site that re-runs a failed run
+   once with the built-in token and `actions: write`.
 2. The haven2 view, built in the haven2 repo against the contract above.
 3. The steward (NLF-2887): for `upstream`, `renovate-config` and `craft-ci`, open a fix PR and say how
    to undo it. One attempt per failure, never on a Renovate branch (NLF-2906), never a merge.
