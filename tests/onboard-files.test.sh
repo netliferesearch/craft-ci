@@ -19,6 +19,7 @@ nch_site() {
   callers verify.yml snapshot.yml
   ddev_mysql
   put .netlife/scrub.sql 'select 1;'
+  put composer.json '{"require":{"php":"^8.2"},"config":{"platform":{"php":"8.2"}}}'
 }
 last_line() { tail -1 "$T/out"; }
 
@@ -77,6 +78,30 @@ test_missing_scrub_is_todo() {
   run_in_work "$SCRIPT" "$T/work" --host forge
   assert_eq 1 "$CODE" "exit code"
   assert_eq 1 "$(grep -cFx 'todo scrub: write and review .netlife/scrub.sql before merging (the snapshot runs without it)' "$T/out")" "scrub line"
+}
+
+test_missing_php_requirement_is_todo() {
+  nch_site
+  put composer.json '{"require":{"craftcms/cms":"5.12.4"},"config":{"platform":{"php":"8.3"}}}'
+  run_in_work "$SCRIPT" "$T/work" --host forge
+  assert_eq 1 "$CODE" "exit code"
+  assert_eq 1 "$(grep -c '^todo php requirement: add "php": "^8.3" to require' "$T/out")" "names the version from the platform"
+}
+
+test_php_requirement_must_match_platform() {
+  nch_site
+  put composer.json '{"require":{"php":"^8.1"},"config":{"platform":{"php":"8.2.4"}}}'
+  run_in_work "$SCRIPT" "$T/work" --host forge
+  assert_eq 1 "$CODE" "exit code"
+  assert_eq 1 "$(grep -c "^todo php requirement: require.php is '^8.1' but config.platform.php is '8.2.4'; expected \"^8.2\"" "$T/out")" "mismatch reported"
+}
+
+test_php_requirement_without_platform_is_ok() {
+  nch_site
+  put composer.json '{"require":{"php":">=8.2"}}'
+  run_in_work "$SCRIPT" "$T/work" --host forge
+  assert_eq 0 "$CODE" "exit code"
+  assert_eq 1 "$(grep -c '^ok php requirement: >=8.2' "$T/out")" "kept as declared"
 }
 
 test_slug_flag_differs() {
