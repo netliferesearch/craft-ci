@@ -43,6 +43,7 @@ nch_site() {
   cp "$ROOT/examples/backmerge.yml" "$T/work/.github/workflows/backmerge.yml"
   put .ddev/config.yaml $'name: nch\ndatabase:\n  type: mysql\n  version: "8.0"\n'
   put .netlife/scrub.sql 'select 1;'
+  put composer.json '{"require":{"php":"^8.2"},"config":{"platform":{"php":"8.2"}}}'
   ( cd "$T/work" && git add -A && git commit -q -m site && git push -q origin main )
 }
 # A forge checkout with no fleet files at all.
@@ -50,6 +51,7 @@ bare_site() {
   make_repo
   put .ddev/config.yaml $'database:\n  type: mysql\n  version: "8.0"\n'
   put .netlife/scrub.sql 'select 1;'
+  put composer.json '{"require":{"php":"^8.2"},"config":{"platform":{"php":"8.2"}}}'
   ( cd "$T/work" && git add -A && git commit -q -m site && git push -q origin main )
 }
 names() { jq -nc '$ARGS.positional | map({name: .})' --args "$@"; }

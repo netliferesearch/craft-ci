@@ -269,6 +269,9 @@ Stays manual:
 
 - Secrets: `scripts/onboard-secrets.sh <owner>/<repo> --like <fleet repo> --apply` sets the missing ones, see below.
 - Renovate: add the repo to `repositories` in `netliferesearch/renovate` `config.js`.
+- `composer.json` must name the PHP version in `require`, matching `config.platform.php` (platform `8.2`
+  goes with `"php": "^8.2"`). Renovate reads the site's PHP from there only, and skips releases the site
+  cannot install. The script reports a missing or mismatched line as `todo php requirement`.
 - The GitHub App installation must include the repo.
 - Review `scripts/scrub.sql` against the site's own tables, and add `.netlife/scrub.sql` for site-specific
   ones, before the first snapshot runs.

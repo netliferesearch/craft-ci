@@ -137,6 +137,24 @@ else
   fi
 fi
 
+# composer.json must name the PHP version in require (todo, never written). Renovate reads the site's
+# PHP from require.php only, and uses it to skip releases the site cannot install.
+if [ ! -f composer.json ]; then
+  report todo "php requirement" "no composer.json"
+else
+  req_php="$(jq -r '.require.php // empty' composer.json 2>/dev/null || true)"
+  plat_php="$(jq -r '.config.platform.php // empty' composer.json 2>/dev/null || true)"
+  want=""
+  [[ "$plat_php" =~ ^([0-9]+\.[0-9]+) ]] && want="^${BASH_REMATCH[1]}"
+  if [ -z "$req_php" ]; then
+    report todo "php requirement" "add \"php\": \"${want:-^<major.minor>}\" to require in composer.json; without it Renovate proposes releases the site's PHP cannot install"
+  elif [ -n "$want" ] && [ "$req_php" != "$want" ]; then
+    report todo "php requirement" "require.php is '$req_php' but config.platform.php is '$plat_php'; expected \"$want\""
+  else
+    report ok "php requirement" "$req_php"
+  fi
+fi
+
 # scrub
 if [ -f .netlife/scrub.sql ]; then
   report ok scrub ".netlife/scrub.sql present"
