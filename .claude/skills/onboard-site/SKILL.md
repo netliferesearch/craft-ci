@@ -31,8 +31,14 @@ root of the craft-ci checkout, since the scripts are called by relative path.
   `gh` call that changes a repo. Say in one or two lines what it will change, then wait.
 - Never merge a PR (the developer merges), and never press or suggest GitHub's "Update branch" on a
   Renovate PR (see [conventions.md](conventions.md)).
-- If a check is missing from the scripts, say so to the developer and suggest it as a change to the
-  script. Do not build the check into this conversation.
+- Shell variables do not survive from one of your tool calls to the next. When a stage needs a
+  temporary clone, run `mktemp -d` once, note the absolute path it prints, and write that literal
+  path into every later command. This file shows those paths as `<site-clone>` and
+  `<renovate-clone>`. Before any git write in a clone (commit, push, new branch), run
+  `git -C <path> rev-parse --show-toplevel` and check that it prints the clone's path and not the
+  craft-ci checkout.
+- The scripts hold the checks. Read their lines; if a check you need is missing, tell the developer
+  and suggest it as a change to the script rather than working it out with `gh` in the conversation.
 - Organisation path: `netliferesearch` is Netlife, `Feedsystem` is Feed. Any other owner is outside
   the fleet; stop and say so.
 - Feed path: while the Renovate GitHub App is not installed in Feedsystem, each Feed repo gets
@@ -79,8 +85,21 @@ output, never from memory of an earlier run, so a second run finds what is alrea
 at the first stage that still has work. Tell the developer at each stage where you are (for example
 "Stage 5 of 10: secrets") and what comes next.
 
-To find the starting point on a resumed run, do stages 1 to 3 as usual, then also run
-`scripts/onboard-status.sh <owner>/<repo>` and skip every stage whose lines are all `ok`.
+On a resumed run, do stages 1 to 3 as usual, then also run `scripts/onboard-status.sh <owner>/<repo>`.
+Each open line belongs to a stage; start at the earliest stage that has one:
+
+| Open line | Stage |
+| --- | --- |
+| `diff` on `topic`, `auto-merge`, `protection`, `dependabot alerts`, `actions create PRs`, `manifest`, `files`, a `caller` or `legacy preview config`; `todo` on `php requirement`, `ddev database`, `scrub` or `preview caller` | 4 |
+| `todo secret ...` from either script, `todo renovate token`, `todo database` | 5 |
+| `todo renovate` (when it names an open PR, that PR only needs merging), `note app` | 6 |
+| `note pr: merge ...` (the onboarding PR is still open), `todo snapshot run`, `todo snapshot dump`, `todo personal data` | 7 |
+| `todo preview label` | 8 |
+| `note deploy` | 9 |
+
+Stages 8 and 9 have no line that turns `ok`. Whether the first preview worked and whether the host
+deploys from `main` are confirmed by asking the developer. When every line is `ok` and the developer
+has confirmed both, go to stage 10.
 
 ## Stage 1: Preflight
 
@@ -106,18 +125,29 @@ value reaches the terminal.
   `SNAPSHOT_READ_SECRET`, `SNAPSHOT_WRITE_KEY`, `SNAPSHOT_WRITE_SECRET`, `RENOVATE_PUSH_TOKEN`,
   `RENOVATE_PUSH_TOKEN_EXPIRES`, `FORGE_ORG` and `FORGE_PREVIEW_SERVER_ID`. Name any that are missing;
   the secrets script will report those secrets as `todo`.
+- The expiry of `RENOVATE_PUSH_TOKEN` is not read here. On the Feed path the secrets dry run in stage
+  3 reports it as `note renovate token` (or `todo renovate token` within 30 days of expiry), and you
+  point it out then.
 
 ## Stage 2: Path
 
-Read the facts, then state the path in one line, for example "Feed, Forge, develop branch present".
+The organisation comes from the owner (see the rules above). The rest comes from the drift check's
+dry run, which only reads:
 
-- Organisation from the owner (see the rules above).
-- Host: `gh api repos/<owner>/<repo>/contents/craft-cloud.yaml --silent` succeeds for a Craft Cloud
-  site. Otherwise ask the developer whether production runs on Forge or Servebolt. Pass the host as
-  `--host forge`, `--host servebolt` or `--host cloud` to both onboarding scripts from here on.
-- Default branch: `gh repo view <owner>/<repo> --json defaultBranchRef --jq .defaultBranchRef.name`.
-  Whether a `develop` branch exists is probed by `scripts/onboard.sh` in the next stage; take it from
-  its output.
+```bash
+scripts/onboard.sh <owner>/<repo>
+```
+
+- Host: the block of file lines ends with `host=<host> backup=<yes|no>`, and `host=cloud` means the
+  repo has `craft-cloud.yaml`. If the script exits 2 saying it cannot tell the host, ask the developer
+  whether production runs on Forge or Servebolt. From here on, pass the host as `--host <host>` to
+  both onboarding scripts.
+- `backup=yes` means a Cloud site already has the off-site backup workflow (see
+  [hosts.md](hosts.md)).
+- Default branch, needed in stages 4, 6 and 7:
+  `gh repo view <owner>/<repo> --json defaultBranchRef --jq .defaultBranchRef.name`.
+
+State the path in one line, for example "Feed, Forge, default branch develop".
 
 ## Stage 3: Survey
 
@@ -132,7 +162,7 @@ If `scripts/onboard.sh` says the slug is not valid, ask the developer for a shor
 letters and digits, starting with a letter, at most 12 characters) and add `--slug <slug>` to every
 `scripts/onboard.sh` call.
 
-Group the lines into three lists and show them:
+Group the lines of both runs into three lists and show them:
 
 1. The scripts will do this: `diff` lines and the `todo` lines that say `--apply` reads, generates or
    copies the value.
@@ -150,18 +180,30 @@ within 30 days of expiry means a new token is needed before onboarding a Feed si
 `netlife/fleet-onboarding`, and opens the PR "Adopt craft-ci fleet configuration". It sets no secrets.
 
 The site-specific files belong in the same PR, so prepare them in a local clone first and let
-`scripts/onboard.sh` push the branch:
+`scripts/onboard.sh` push the branch. Make the clone once: run `mktemp -d`, note the printed path, and
+use `<that path>/site` as `<site-clone>` from now on.
 
 ```bash
-WORK="$(mktemp -d)/site"
-gh repo clone <owner>/<repo> "$WORK" -- -q
-# If the dry run showed an open onboarding PR, continue its branch:
-git -C "$WORK" fetch -q origin netlife/fleet-onboarding && git -C "$WORK" switch -q -c netlife/fleet-onboarding FETCH_HEAD
-# Otherwise start it from main:
-git -C "$WORK" switch -q -c netlife/fleet-onboarding origin/main
+gh repo clone <owner>/<repo> <site-clone> -- -q
 ```
 
-Then work through these, showing each change as a diff for the developer to accept:
+Then put the clone on the onboarding branch. Which commands depends on the dry run:
+
+- The dry run showed an open onboarding PR (a `note pr: merge ...` line). Continue its branch:
+
+  ```bash
+  git -C <site-clone> fetch -q origin netlife/fleet-onboarding
+  git -C <site-clone> switch -q -c netlife/fleet-onboarding FETCH_HEAD
+  ```
+
+- There is no onboarding PR yet. Start the branch from `main`, whatever the default branch is:
+
+  ```bash
+  git -C <site-clone> switch -q -c netlife/fleet-onboarding origin/main
+  ```
+
+Work through the lines that belong to the files, showing each change as a diff for the developer to
+accept:
 
 - PHP requirement (`php requirement` line). `composer.json` must name PHP in `require`, matching
   `config.platform.php`; see [conventions.md](conventions.md). Propose the exact line the script
@@ -171,19 +213,20 @@ Then work through these, showing each change as a diff for the developer to acce
   `.ddev/config.yaml` needs `type: mysql` and `version: "8.0"` under `database`. If this changes the
   database type or version, everyone needs a fresh local import after it lands; say so.
 - Site scrub (`scrub` line). Draft `.netlife/scrub.sql`; see "Drafting the scrub" below.
-- Preview caller. If the repo has no `.github/workflows/preview.yml`, copy craft-preview's
-  example caller onto the branch:
-  `gh api repos/netliferesearch/craft-preview/contents/examples/client-repo/.github/workflows/preview.yml --jq .content | base64 -d`.
-- Craft Cloud backup template. For a Cloud site, ask whether it should have the off-site backup
-  template before the fleet files are written; the snapshot caller depends on it. See the Craft
-  Cloud section of [hosts.md](hosts.md).
+- Preview caller (`preview caller` line). craft-preview builds previews through its own caller, which
+  the onboarding scripts do not write. Copy craft-preview's example onto the branch:
+  `gh api repos/netliferesearch/craft-preview/contents/examples/client-repo/.github/workflows/preview.yml --jq .content | base64 -d > <site-clone>/.github/workflows/preview.yml`.
+- Craft Cloud backup template. For a Cloud site with `backup=no`, ask whether it should have the
+  off-site backup template before the fleet files are written; the snapshot caller depends on it.
+  See the Craft Cloud section of [hosts.md](hosts.md).
 
-Commit the accepted changes in `$WORK` (a local commit, nothing pushed). Run the dry run against the
-clone so the developer sees the result, then ask for a yes and apply:
+Check the clone with `git -C <site-clone> rev-parse --show-toplevel`, then commit the accepted changes
+there (a local commit, nothing pushed). Run the dry run against the clone so the developer sees the
+result, then ask for a yes and apply:
 
 ```bash
-ONBOARD_CHECKOUT="$WORK" scripts/onboard.sh <owner>/<repo> --host <host>
-ONBOARD_CHECKOUT="$WORK" scripts/onboard.sh <owner>/<repo> --host <host> --apply
+ONBOARD_CHECKOUT=<site-clone> scripts/onboard.sh <owner>/<repo> --host <host>
+ONBOARD_CHECKOUT=<site-clone> scripts/onboard.sh <owner>/<repo> --host <host> --apply
 ```
 
 The `--apply` run pushes the branch with your commits and the fleet files and prints the PR URL. Give
@@ -198,7 +241,7 @@ what this site adds. verify and previews put the snapshot on CI runners and prev
 scrub is what keeps personal data off them, so the developer reviews it before the first snapshot
 runs.
 
-Read the site's `config/project` (in `$WORK`):
+Read the site's `config/project` in `<site-clone>`:
 
 - `project.yaml` plugins: form plugins (Formie: `formie_submissions`, `formie_sentnotifications`,
   `formie_payments`; Freeform: its submission tables), Commerce (orders, customers, addresses),
@@ -223,14 +266,17 @@ developer; these are plain facts, not secrets. [hosts.md](hosts.md) says where e
   `--db-host` or `--db-user` only when the defaults (`127.0.0.1`, `snapshot_<repo name>`) do not fit.
 - Craft Cloud: `--cloud-project-id`, `--cloud-environment-id`, `--cloud-asset-cdn true|false`,
   `--signing-key-ref op://...`, `--db-host`, `--db-name`, `--db-user` and `--db-password-ref op://...`.
-  The two references point at fields the developer keeps in the client's vault. If a value is not
-  in 1Password yet, the developer adds it there first; never ask them to paste a secret into the
-  conversation.
+  While the onboarding PR is open, also pass `--ref netlife/fleet-onboarding`, so the script looks for
+  the backup workflow on that branch and a template added in stage 4 gives `DB_*` names, matching the
+  snapshot caller. The two references point at fields the developer keeps in the client's vault. If a
+  value is not in 1Password yet, the developer adds it there first; never ask them to paste a secret
+  into the conversation.
 
 Show the full command, then run it after a yes. For example:
 
 ```bash
 scripts/onboard-secrets.sh <owner>/<repo> --host forge --ssh-host <ip> --ssh-user forge --db-name <database> --apply
+scripts/onboard-secrets.sh <owner>/<repo> --host cloud --ref netlife/fleet-onboarding --cloud-project-id <uuid> --cloud-environment-id <uuid> --cloud-asset-cdn true --signing-key-ref op://<vault>/<item>/<field> --db-host <host> --db-name <name> --db-user <user> --db-password-ref op://<vault>/<item>/<field> --apply
 ```
 
 The shared secrets come from the `Craft Fleet CI` item; a name the organisation already provides is
@@ -239,9 +285,9 @@ reported `ok ... organisation` and left alone. On the Feed path, say what `RENOV
 
 Forge and Servebolt only: the last line, `note server setup: ...`, names a private file with two
 steps for the production server: create the read-only MySQL user and add the SSH public key. Give the
-developer the path and say: "Please open it yourself; it holds the database password, so I will not open
-it." Walk them through the host's steps in [hosts.md](hosts.md) without the values, and ask them to
-delete the file when both steps are done. Wait for them to confirm.
+developer the path and say: "Please open it yourself; it holds the database password, so I will not
+open it." Walk them through the host's steps in [hosts.md](hosts.md) without the values, and ask them
+to delete the file when both steps are done. Wait for them to confirm.
 
 Run the dry run once more and explain any `todo` that is left.
 
@@ -250,26 +296,31 @@ Run the dry run once more and explain any `todo` that is left.
 Renovate is the bot that opens the update PRs. A self-hosted runner in `netliferesearch/renovate`
 works through the repos listed in `config.js`, so the site has to be added there.
 
-The drift check's `renovate` line says whether the repo is listed. If not, prepare the change on a
-fresh clone (a local copy may be stale):
+The drift check's `renovate` line says whether the repo is listed. If its `todo` names an open PR on
+`netliferesearch/renovate`, the change exists already: do not push another, and tell the developer
+that PR only needs a review and a merge. Otherwise prepare the change on a fresh clone (a local copy
+may be stale). Run `mktemp -d` once, note the path, and use `<that path>/renovate` as
+`<renovate-clone>`:
 
 ```bash
-RWORK="$(mktemp -d)/renovate"
-gh repo clone netliferesearch/renovate "$RWORK" -- -q
-git -C "$RWORK" switch -q -c add-<repo> origin/main
+gh repo clone netliferesearch/renovate <renovate-clone> -- -q
+git -C <renovate-clone> switch -q -c add-<repo> origin/main
 ```
 
-Add `'<owner>/<repo>'` to the `repositories` array in `config.js`, in the same style as the entries
-already there, and show the diff. After a yes, commit, push the branch and open the PR:
+Add `'<owner>/<repo>'` to the `repositories` array in `<renovate-clone>/config.js`, in the same style
+as the entries already there, and show the diff. After a yes, check the clone with
+`git -C <renovate-clone> rev-parse --show-toplevel`, then commit, push the branch and open the PR:
 
 ```bash
-git -C "$RWORK" commit -qam "Add <owner>/<repo> to repositories"
-git -C "$RWORK" push -q -u origin add-<repo>
+git -C <renovate-clone> commit -qam "Add <owner>/<repo> to repositories"
+git -C <renovate-clone> push -q -u origin add-<repo>
 gh pr create --repo netliferesearch/renovate --head add-<repo> --title "Add <owner>/<repo>" --body "Onboarding <owner>/<repo> into the fleet."
 ```
 
-If the push is refused, the developer lacks write access to `netliferesearch/renovate`; give them
-the diff to hand to someone who has it.
+If the push is refused, show the developer the error before drawing a conclusion, and check access
+with `gh api repos/netliferesearch/renovate --jq .permissions.push`. With `false`, someone with write
+access has to push the diff. With `true`, the cause is something else (a branch of that name already
+exists, a branch rule, authentication), and the error says which.
 
 - Netlife: Renovate pushes with the GitHub App. Ask the developer to confirm that the App's
   installation includes the repo (Organization settings, GitHub Apps; it needs an org owner if the
@@ -286,11 +337,10 @@ PRs target `main`, and a site whose default branch is `develop` needs `baseBranc
 The developer merges the onboarding PR; you do not. Before that, explain what `verify / verify` does
 on it (see [conventions.md](conventions.md)).
 
-The first verify can fail at the step "Fetch snapshot" because no dump exists until the snapshot
-workflow has run once, and that workflow only becomes available once the PR is merged (GitHub starts
-a dispatched workflow only when it exists on the default branch). If verify is red for that reason
-alone, say so and let the developer decide whether to merge with their admin override. Any other red
-step needs fixing first.
+The first verify can fail at the step "Fetch snapshot", because no dump exists until the snapshot
+workflow has run once, and GitHub starts a dispatched workflow only when the file is on the default
+branch, which happens after the merge. If verify is red for that reason alone, say so and let the
+developer decide whether to merge with their admin override. Any other red step needs fixing first.
 
 After the merge, check the state:
 
@@ -300,12 +350,25 @@ scripts/onboard-status.sh <owner>/<repo>
 
 If it reports `todo snapshot run: none yet` (or a failed run that has since been fixed), offer to start
 the workflow. Make sure the server steps from stage 5 are done first, or the run fails at the tunnel or
-the login. After a yes:
+the login.
+
+On a site whose default branch is `develop`, `snapshot.yml` reaches `develop` only through the
+back-merge that runs after the merge to `main`, and until then GitHub will not dispatch it. Check that
+the back-merge ran green first: `gh run list --repo <owner>/<repo> --workflow backmerge.yml --limit 1`.
+If it failed on a conflict, the developer resolves the "Back-merge main" PR before the snapshot can be
+dispatched.
+
+Note the current time, then, after a yes:
 
 ```bash
 gh workflow run snapshot.yml --repo <owner>/<repo> --ref main
-# give GitHub a few seconds to register the run, then:
-gh run list --repo <owner>/<repo> --workflow snapshot.yml --limit 1 --json databaseId --jq '.[0].databaseId'
+```
+
+A few seconds later, find the run you started. Take it only if its `createdAt` is after the time you
+noted; otherwise wait and list again.
+
+```bash
+gh run list --repo <owner>/<repo> --workflow snapshot.yml --event workflow_dispatch --limit 1 --json databaseId,createdAt
 gh run watch <run id> --repo <owner>/<repo> --exit-status
 ```
 
@@ -322,8 +385,9 @@ log with `gh run view <run id> --repo <owner>/<repo> --log-failed` and explain t
 
 ## Stage 8: First preview
 
-Follow [first-preview.md](first-preview.md). Whether a preview was made leaves no lasting trace, so
-ask the developer to confirm when it is done.
+Follow [first-preview.md](first-preview.md). The drift check's `preview caller` and `preview label`
+lines say whether the caller and the label are in place. Whether a preview was made leaves no lasting
+trace, so ask the developer to confirm when it is done.
 
 ## Stage 9: Host deploys from main
 
@@ -337,6 +401,7 @@ scripts/onboard.sh <owner>/<repo> --host <host>
 scripts/onboard-status.sh <owner>/<repo>
 ```
 
-Add `--slug <slug>` to the first command if stage 3 needed it. Exit 0 from the drift check ends the onboarding. Sum up for the developer: the path taken, what was
-changed, the PRs opened (onboarding, Renovate, scrub follow-ups) and their state, and every `todo` or
-`note` still open with who should act on it.
+Add `--slug <slug>` to the first command if stage 3 needed it. Exit 0 from the drift check ends the
+onboarding. Sum up for the developer: the path taken, what was changed, the PRs opened (onboarding,
+Renovate, scrub follow-ups) and their state, and every `todo` or `note` still open with who should
+act on it.

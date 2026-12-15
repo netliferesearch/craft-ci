@@ -22,6 +22,9 @@ case "\$1 \$2" in
   "variable set") : ;;
   "api repos/"*)
     case "\$2" in
+      *contents/.github/workflows/backup-database.yml\?ref=*)
+        [ -f "\$T/gh/backup-ref-200" ] && exit 0
+        echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
       *contents/.github/workflows/backup-database.yml)
         [ -f "\$T/gh/backup-200" ] && exit 0
         [ -f "\$T/gh/backup-500" ] && { echo "gh: HTTP 500" >&2; exit 1; }
@@ -138,6 +141,29 @@ test_cloud_without_backup_uses_source_names() {
   assert_eq no "$(was_set DB_HOST)" "no DB_*"
   assert_eq no "$(was_set SOURCE_SSH_KEY)" "no ssh key"
   assert_eq 0 "$(grep -c 'server setup' "$T/out")" "no server setup"
+}
+
+test_cloud_ref_reads_backup_workflow_from_branch() {
+  setup "$ALL_SHARED_PLUS PREVIEW_SECRET" "FORGE_ORG FORGE_PREVIEW_SERVER_ID"
+  touch "$T/gh/backup-ref-200"; printf 'pw' > "$T/op/password"
+  run "$R" --host cloud --ref netlife/fleet-onboarding --db-host h --db-name n --db-user u --db-password-ref op://Client/DB/password --apply
+  assert_eq 1 "$(grep -c 'backup-database.yml?ref=netlife/fleet-onboarding' "$T/gh.log")" "probe on the branch"
+  assert_eq h "$(cat "$T/set/DB_HOST")" "DB_* from the branch's backup workflow"
+  assert_eq no "$(was_set SOURCE_DB_HOST)" "no SOURCE_*"
+  # The same repo without --ref: the default branch has no backup workflow.
+  setup "$ALL_SHARED_PLUS PREVIEW_SECRET" "FORGE_ORG FORGE_PREVIEW_SERVER_ID"
+  touch "$T/gh/backup-ref-200"; printf 'pw' > "$T/op/password"
+  run "$R" --host cloud --db-host h --db-name n --db-user u --db-password-ref op://Client/DB/password --apply
+  assert_eq h "$(cat "$T/set/SOURCE_DB_HOST")" "SOURCE_* without --ref"
+  assert_eq no "$(was_set DB_HOST)" "no DB_* without --ref"
+}
+
+test_ref_must_be_a_branch_name() {
+  setup "" ""
+  run "$R" --host cloud --ref 'a b'
+  assert_eq 2 "$CODE" "space in ref"
+  run "$R" --host cloud --ref
+  assert_eq 2 "$CODE" "missing value"
 }
 
 test_cloud_unknown_backup_state_stops_db_part() {

@@ -3,7 +3,7 @@
 # Usage: onboard-secrets.sh <owner>/<repo> [--host forge|servebolt|cloud] [--like <owner>/<repo>]
 #   [--db-host H] [--db-name N] [--db-user U] [--ssh-host H] [--ssh-user U]
 #   [--cloud-project-id ID] [--cloud-environment-id ID] [--cloud-asset-cdn true|false]
-#   [--signing-key-ref op://...] [--db-password-ref op://...] [--apply]
+#   [--signing-key-ref op://...] [--db-password-ref op://...] [--ref BRANCH] [--apply]
 # Without --apply it only lists what is set and what --apply would do. With --apply it handles
 # the missing names only; a secret that is already set is never read or replaced.
 #
@@ -34,6 +34,7 @@
 # console (production environment), given with the flags above and --db-host/--db-name/--db-user;
 # nothing is generated and no SSH secrets or server-setup file exist. The signing key and the
 # database password are read from 1Password references (--signing-key-ref, --db-password-ref).
+# --ref BRANCH looks for the backup workflow on that branch (the onboarding branch, before it merges).
 # Exit 0: nothing missing. Exit 1: something is still missing. Exit 2: usage error.
 set -euo pipefail
 
@@ -45,11 +46,11 @@ VARIABLES="FORGE_ORG FORGE_PREVIEW_SERVER_ID"
 DB_SECRETS="SOURCE_DB_HOST SOURCE_DB_NAME SOURCE_DB_USER SOURCE_DB_PASSWORD"
 SSH_SECRETS="SOURCE_SSH_HOST SOURCE_SSH_USER SOURCE_SSH_KEY"
 
-usage() { echo "usage: onboard-secrets.sh <owner>/<repo> [--host forge|servebolt|cloud] [--like <owner>/<repo>] [--db-host H] [--db-name N] [--db-user U] [--ssh-host H] [--ssh-user U] [--cloud-project-id ID] [--cloud-environment-id ID] [--cloud-asset-cdn true|false] [--signing-key-ref op://...] [--db-password-ref op://...] [--apply]" >&2; exit 2; }
+usage() { echo "usage: onboard-secrets.sh <owner>/<repo> [--host forge|servebolt|cloud] [--like <owner>/<repo>] [--db-host H] [--db-name N] [--db-user U] [--ssh-host H] [--ssh-user U] [--cloud-project-id ID] [--cloud-environment-id ID] [--cloud-asset-cdn true|false] [--signing-key-ref op://...] [--db-password-ref op://...] [--ref BRANCH] [--apply]" >&2; exit 2; }
 
 repo="" host=forge like="" apply=0
 db_host="" db_name="" db_user="" ssh_host="" ssh_user=""
-cloud_project="" cloud_env="" cloud_cdn="" signing_ref="" db_password_ref=""
+cloud_project="" cloud_env="" cloud_cdn="" signing_ref="" db_password_ref="" ref=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) [ $# -ge 2 ] || usage; host="$2"; shift 2 ;;
@@ -64,6 +65,7 @@ while [ $# -gt 0 ]; do
     --cloud-asset-cdn) [ $# -ge 2 ] || usage; [[ "$2" =~ ^(true|false)$ ]] || usage; cloud_cdn="$2"; shift 2 ;;
     --signing-key-ref) [ $# -ge 2 ] || usage; [[ "$2" == op://* ]] || usage; signing_ref="$2"; shift 2 ;;
     --db-password-ref) [ $# -ge 2 ] || usage; [[ "$2" == op://* ]] || usage; db_password_ref="$2"; shift 2 ;;
+    --ref) [ $# -ge 2 ] || usage; [[ "$2" =~ ^[A-Za-z0-9._/-]+$ ]] || usage; ref="$2"; shift 2 ;;
     --apply) apply=1; shift ;;
     -*) usage ;;
     *) [ -z "$repo" ] || usage; repo="$1"; shift ;;
@@ -260,7 +262,7 @@ if [ "$host" = cloud ]; then
   # The backup template keeps the database in DB_*; a site without it uses SOURCE_DB_*.
   section "Database (direct connection to the Cloud database with read-only credentials)"
   backup_state=none
-  if berr="$(gh api "repos/$repo/contents/.github/workflows/backup-database.yml" 2>&1 >/dev/null)"; then backup_state=yes
+  if berr="$(gh api "repos/$repo/contents/.github/workflows/backup-database.yml${ref:+?ref=$ref}" 2>&1 >/dev/null)"; then backup_state=yes
   elif [[ "$berr" == *404* ]]; then backup_state=no
   else say todo "database" "could not tell whether the repo has the backup workflow ($berr); rerun, or set the database secrets by hand"; fi
   if [ "$backup_state" != none ]; then

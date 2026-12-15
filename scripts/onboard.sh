@@ -168,8 +168,21 @@ if [ "$rc" -ne 0 ]; then
 elif grep -qiF "'$repo'" <<<"$GH_OUT"; then
   report ok renovate "listed in netliferesearch/renovate config.js"
 else
-  report todo renovate "add '$repo' to repositories in netliferesearch/renovate config.js"
+  # An open PR on the runner repo that adds this repo (read only; a failed search just names none).
+  rpr=""
+  if gh_read pr list --repo netliferesearch/renovate --state open --search "${repo#*/} in:title" --json number,title,url,headRefName; then
+    rpr="$(jq -r --arg r "$repo" '[.[] | select(.title | ascii_downcase | contains($r | ascii_downcase))][0] // empty | "\(.url) (branch \(.headRefName))"' <<<"$GH_OUT" 2>/dev/null || true)"
+  fi
+  report todo renovate "add '$repo' to repositories in netliferesearch/renovate config.js${rpr:+; open PR $rpr does this, merge it}"
 fi
+
+# The preview label: craft-preview builds a preview for PRs carrying it. Read only; a person creates it.
+rc=0; gh_read api "repos/$repo/labels/preview" || rc=$?
+case "$rc" in
+  0) report ok "preview label" "present" ;;
+  4) report todo "preview label" "no label named preview; create it before the first preview" ;;
+  *) report todo "preview label" "cannot read: $GH_ERR" ;;
+esac
 
 # Files and PR
 pr_url="" pr_head="" pr_rc=0

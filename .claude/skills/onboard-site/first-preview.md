@@ -13,16 +13,16 @@ Check these, and explain anything missing:
 
 - The snapshot from stage 7 exists (`ok snapshot dump` from `scripts/onboard-status.sh`), and the
   personal-data scan was clean.
-- `.github/workflows/preview.yml` is on `main` (stage 4 added it if it was missing):
-  `gh api repos/<owner>/<repo>/contents/.github/workflows/preview.yml --silent`.
+- The drift check reports `ok preview caller` (stage 4 added `.github/workflows/preview.yml` if it was
+  missing, and the onboarding PR has merged).
 - The secrets and variables previews use are `ok` in the `scripts/onboard-secrets.sh` dry run:
   `FORGE_API_TOKEN`, `PREVIEW_SECRET`, `PREVIEW_BASIC_AUTH_PASSWORD`, `SNAPSHOT_READ_KEY`,
   `SNAPSHOT_READ_SECRET`, `FORGE_ORG`, `FORGE_PREVIEW_SERVER_ID`.
 - Forge's GitHub connection can read the repo, since the preview server pulls the PR branch. For a
   Feedsystem repo this is the Forge GitHub app's access in that organisation; ask the developer to
   confirm.
-- The repo has a `preview` label: `gh label list --repo <owner>/<repo> --search preview`. If not,
-  offer to create it, and after a yes run
+- The drift check reports `ok preview label`. On `todo preview label`, offer to create the label, and
+  after a yes run
   `gh label create preview --repo <owner>/<repo> --description "Build a preview site for this PR"`.
 
 ## Choosing the PR
@@ -40,11 +40,17 @@ push and the PR wait for a yes.
 
 ## Labelling and watching
 
-After a yes:
+Note the current time, then, after a yes:
 
 ```bash
 gh pr edit <number> --repo <owner>/<repo> --add-label preview
-gh run list --repo <owner>/<repo> --workflow preview.yml --limit 1 --json databaseId --jq '.[0].databaseId'
+```
+
+A few seconds later, find the run the label started. Take it only if its `createdAt` is after the time
+you noted and its branch is the PR's; otherwise wait and list again.
+
+```bash
+gh run list --repo <owner>/<repo> --workflow preview.yml --event pull_request --limit 3 --json databaseId,createdAt,headBranch
 gh run watch <run id> --repo <owner>/<repo> --exit-status
 ```
 

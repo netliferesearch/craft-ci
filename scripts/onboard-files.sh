@@ -174,5 +174,12 @@ else
   report ok "legacy preview config" "none"
 fi
 
+# preview caller: craft-preview's own caller, not written here (it lives in netliferesearch/craft-preview)
+if [ -f .github/workflows/preview.yml ]; then
+  report ok "preview caller" ".github/workflows/preview.yml present"
+else
+  report todo "preview caller" "no .github/workflows/preview.yml; copy examples/client-repo/.github/workflows/preview.yml from netliferesearch/craft-preview"
+fi
+
 echo "host=$host backup=$backup"
 exit "$status"

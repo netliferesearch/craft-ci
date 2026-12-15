@@ -86,28 +86,29 @@ Facts for stage 5:
 Cloud site, separate from the fleet. A site that has it already stores the Cloud database credentials
 as `DB_*`, and the fleet's snapshot caller reuses them. The fleet does not need the template, but
 decide before stage 4 applies: `scripts/onboard.sh` picks the snapshot caller by whether
-`.github/workflows/backup-database.yml` exists. If the developer wants it added now, put the files on
-the onboarding branch in `$WORK`:
+`.github/workflows/backup-database.yml` exists, and stage 5 then stores the database values as `DB_*`
+(with `--ref netlife/fleet-onboarding`, so the secrets script looks at the branch that has the
+template). If the developer wants it added now, put the files on the onboarding branch in the site
+clone. First check that none of these files exist in the site yet, and ask before replacing one that
+does. Then run this as one command, with the clone's literal path in place of `<site-clone>`:
 
 ```bash
-T=netliferesearch/craft-cloud-remote-backups
-mkdir -p "$WORK/scripts" "$WORK/.github/workflows"
+TPL=netliferesearch/craft-cloud-remote-backups; DEST=<site-clone>
+mkdir -p "$DEST/scripts" "$DEST/.github/workflows"
 for f in backup.sh cleanup.sh backup-assets.sh; do
-  gh api "repos/$T/contents/scripts/$f" --jq .content | base64 -d > "$WORK/scripts/$f"
-  chmod +x "$WORK/scripts/$f"
+  gh api "repos/$TPL/contents/scripts/$f" --jq .content | base64 -d > "$DEST/scripts/$f"
+  chmod +x "$DEST/scripts/$f"
 done
-gh api "repos/$T/contents/.github/workflows/backup-database.yml" --jq .content | base64 -d > "$WORK/.github/workflows/backup-database.yml"
-gh api "repos/$T/contents/.env.assets.example" --jq .content | base64 -d > "$WORK/.env.assets.example"
+gh api "repos/$TPL/contents/.github/workflows/backup-database.yml" --jq .content | base64 -d > "$DEST/.github/workflows/backup-database.yml"
+gh api "repos/$TPL/contents/.env.assets.example" --jq .content | base64 -d > "$DEST/.env.assets.example"
 ```
 
-Then:
+After it:
 
 - Replace the placeholder `my-project` with the backup slug (for example `<slug>-prod`) in
   `backup-database.yml` and `.env.assets.example`.
 - Add `.env.assets` to `.gitignore`.
-- Check first that none of these files exist in the site already; if one does, ask before replacing
-  it.
-- Commit them in `$WORK`. They go out with the onboarding PR.
+- Commit them in the site clone. They go out with the onboarding PR.
 
 The template's own settings are not fleet secrets and are not in the `Craft Fleet CI` item: the
 secrets `DO_SPACES_KEY` and `DO_SPACES_SECRET` and the variables `DO_SPACES_BUCKET` and

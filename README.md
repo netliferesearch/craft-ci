@@ -256,7 +256,10 @@ status checks, and removes required reviews, keeping everything else), enables D
 Actions-created PRs, and writes `.netlife/fleet.json` and the callers on the branch
 `netlife/fleet-onboarding`, opening the PR "Adopt craft-ci fleet configuration" (or pushing to the open
 one). The local file checks live in `scripts/onboard-files.sh`. Secrets and variables are only checked,
-never set.
+never set. It also reports, read only, whether the site has craft-preview's caller
+(`.github/workflows/preview.yml`, `todo preview caller` when missing; copy it from craft-preview's
+`examples/client-repo`) and a label named `preview` (`todo preview label`), and, when the repo is not yet
+in the Renovate runner's `config.js`, names an open PR on `netliferesearch/renovate` that adds it.
 
 Every output line starts with a prefix:
 
@@ -328,12 +331,14 @@ Craft Cloud sites (`--host cloud`) have no server steps and no SSH secrets. Besi
 secrets the script sets the four `CRAFT_CLOUD_*` secrets and the database secrets from the Cloud
 console's production environment: `DB_*` when the repo has `.github/workflows/backup-database.yml`,
 `SOURCE_DB_*` otherwise. Nothing is generated. The signing key and database password are read from
-1Password references, and the other values are flags (or asked for in a terminal):
+1Password references, and the other values are flags (or asked for in a terminal). The backup workflow
+is looked for on the default branch; `--ref BRANCH` looks on that branch instead, for a template that so
+far exists only on the onboarding branch:
 
 ```bash
 scripts/onboard-secrets.sh Feedsystem/nfi --host cloud \
   --cloud-project-id PROJECT --cloud-environment-id ENV --cloud-asset-cdn true \
-  --signing-key-ref 'op://Client/Cloud/signing key' \
+  --signing-key-ref 'op://Client/Cloud/signing key' --ref netlife/fleet-onboarding \
   --db-host HOST --db-name NAME --db-user USER --db-password-ref 'op://Client/Cloud/db password' --apply
 ```
 

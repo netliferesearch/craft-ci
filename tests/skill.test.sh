@@ -56,9 +56,23 @@ test_no_secret_reading_commands() {
   # shellcheck disable=SC2086
   hits="$(grep -nE 'op read|gh secret get|cat .*server-setup|less .*server-setup' $files)"
   assert_eq "" "$hits" "secret-reading commands"
+  # shellcheck disable=SC2086
+  assert_eq "" "$(grep -n -- '--reveal' $files)" "no --reveal"
+  # op item get only with the label-only filter, so no field value reaches the terminal.
+  # shellcheck disable=SC2086
+  assert_eq "" "$(grep -n 'op item get' $files | grep -vF "| jq -r '.fields[].label'")" "op item get without the label filter"
   # The developer opens the server-setup file; the skill says so in these words.
   # shellcheck disable=SC2086
   assert_eq yes "$(grep -q 'open it yourself' $files && echo yes || echo no)" "developer opens the file"
+}
+
+# Shell variables do not survive between Claude's tool calls, so commands never carry one over.
+test_no_shell_variables_across_calls() {
+  local files
+  files="$(skill_files)"
+  [ -n "$files" ] || { assert_eq "skill files" "none" "skill files"; return; }
+  # shellcheck disable=SC2086
+  assert_eq "" "$(grep -nE '\$R?WORK|^[A-Z]+=\"?\$\(mktemp' $files)" "WORK-style variables"
 }
 
 run_tests
