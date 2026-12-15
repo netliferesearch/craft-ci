@@ -11,6 +11,8 @@
 set -euo pipefail
 
 FILES_SH="$(cd "$(dirname "$0")" && pwd)/onboard-files.sh"
+# shellcheck source=fleet-lib.sh
+. "$(dirname "$0")/fleet-lib.sh"
 TOPIC=netlife-fleet
 CONTEXT="verify / verify"
 BRANCH=netlife/fleet-onboarding
@@ -270,18 +272,13 @@ repo_vars="$GH_OUT" err_v="$GH_ERR"
 if [ "$rc_s" -ne 0 ] || [ "$rc_v" -ne 0 ]; then
   report todo secrets "cannot list repo secret and variable names: $err_s $err_v"
 else
-  org_secrets_ok=1; org_vars_ok=1
-  gh_read api "repos/$repo/actions/organization-secrets?per_page=100" || org_secrets_ok=0
-  org_secrets="$GH_OUT"
-  gh_read api "repos/$repo/actions/organization-variables?per_page=100" || org_vars_ok=0
-  org_vars="$GH_OUT"
+  fleet_org_load "$repo"
   # "repo", "org" or "" for a secret (kind=secret) or variable (kind=variable) name.
   where() { # kind name
-    local list ok org
-    if [ "$1" = secret ]; then list="$repo_secrets" org="$org_secrets" ok="$org_secrets_ok"
-    else list="$repo_vars" org="$org_vars" ok="$org_vars_ok"; fi
+    local list
+    if [ "$1" = secret ]; then list="$repo_secrets"; else list="$repo_vars"; fi
     if jq -e --arg n "$2" 'any(.[]; .name == $n)' <<<"$list" >/dev/null; then echo repo
-    elif [ "$ok" = 1 ] && jq -e --arg n "$2" 'any((.secrets // .variables // [])[]; .name == $n)' <<<"$org" >/dev/null; then echo org
+    elif fleet_org_has "$1" "$2"; then echo org
     fi
   }
 

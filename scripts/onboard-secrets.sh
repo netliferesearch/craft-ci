@@ -5,22 +5,29 @@
 # the missing names only; a secret that is already set is never read or replaced.
 #
 # Three kinds of values:
-#   shared     the same in every fleet repo (Forge token, bucket keys, preview basic auth). Read from
-#              1Password when FLEET_OP_ITEM is set (e.g. "op://Netlife/Craft fleet CI", one field per
-#              secret name), otherwise asked for with hidden input. An answer starting with op:// is
-#              read from 1Password as a secret reference. An empty answer skips the secret.
+#   shared     the same in every fleet repo (Forge token, bucket keys, preview basic auth, and the
+#              Renovate push token when no GitHub App supplies one). Read from the shared 1Password
+#              item, one field per secret name (default op://tek_admin/Craft Fleet CI in the account
+#              netlife.1password.com; override with FLEET_OP_ITEM and FLEET_OP_ACCOUNT). When the item
+#              cannot be read, asked for with hidden input; an answer starting with op:// is read from
+#              1Password as a secret reference. An empty answer skips the secret. A name the GitHub
+#              organisation already provides is never set on the repo.
 #   generated  made here and stored nowhere else: PREVIEW_SECRET, the snapshot database password and
 #              the snapshot SSH key. Losing them costs nothing, a new run makes new ones.
 #   asked      plain facts about the production server: SSH host and user, database host and name.
-# Variables (FORGE_ORG, FORGE_PREVIEW_SERVER_ID) are copied from the --like repo.
+# Variables (FORGE_ORG, FORGE_PREVIEW_SERVER_ID) are copied from the --like repo, else read from the
+# item, unless the organisation provides them. No secret value is ever printed.
 #
 # The generated database password and SSH public key have to be installed on the production server.
 # --apply writes those two steps to a file readable only by you and prints its path, so the password
-# never appears in the terminal. Run this in your own terminal, not through an assistant.
+# never appears in the terminal. The file holds that password, so a person has to open it.
 # Craft Cloud sites: only the shared secrets are handled; DB_* and CRAFT_CLOUD_* come from the
 # Cloud console and the backup template.
 # Exit 0: nothing missing. Exit 1: something is still missing. Exit 2: usage error.
 set -euo pipefail
+
+# shellcheck source=fleet-lib.sh
+. "$(dirname "$0")/fleet-lib.sh"
 
 SHARED="FORGE_API_TOKEN PREVIEW_BASIC_AUTH_PASSWORD SNAPSHOT_READ_KEY SNAPSHOT_READ_SECRET SNAPSHOT_WRITE_KEY SNAPSHOT_WRITE_SECRET"
 VARIABLES="FORGE_ORG FORGE_PREVIEW_SERVER_ID"
@@ -76,6 +83,22 @@ section() { echo; echo "$1"; }
 have_secrets=" $(gh secret list --repo "$repo" --json name --jq '[.[].name] | join(" ")') "
 have_vars=" $(gh variable list --repo "$repo" --json name --jq '[.[].name] | join(" ")') "
 has() { [[ "$1" == *" $2 "* ]]; }
+fleet_org_load "$repo"
+
+# Read a field of the shared item. The first read that fails before any has worked means the item
+# cannot be read at all: say so once and stop trying.
+item_dead=0 item_seen=0
+ITEM_VALUE=""
+item_get() { # NAME  → ITEM_VALUE (not stdout: state has to survive)
+  ITEM_VALUE=""
+  [ "$item_dead" = 0 ] || return 0
+  ITEM_VALUE="$(op_get "$1")"
+  if [ -n "$ITEM_VALUE" ]; then item_seen=1
+  elif [ "$item_seen" = 0 ]; then
+    item_dead=1
+    say note 1password "cannot read $FLEET_OP_ITEM in $FLEET_OP_ACCOUNT; sign in with op, or paste the values when asked"
+  fi
+}
 
 set_secret() { # name value
   printf '%s' "$2" | gh secret set "$1" --repo "$repo"
@@ -98,22 +121,43 @@ ask_hidden() { # prompt  → answer on stdout
 }
 
 # Shared secrets
-section "Shared across the fleet: the same values as in every other fleet repo. Paste a value or a 1Password reference (op://...)."
-for name in $SHARED; do
-  if has "$have_secrets" "$name"; then say ok "secret $name" "already set"; [ "$apply" = 1 ] || explain "$name"; continue; fi
-  source_text="asked for"; [ -z "${FLEET_OP_ITEM:-}" ] || source_text="read from 1Password"
-  if [ "$apply" = 0 ]; then say todo "secret $name" "shared, $source_text by --apply"; explain "$name"; continue; fi
+shared_secret() { # NAME
+  local name="$1" value=""
+  if has "$have_secrets" "$name"; then say ok "secret $name" "already set"; [ "$apply" = 1 ] || explain "$name"; return; fi
+  if fleet_org_has secret "$name"; then say ok "secret $name" "organisation"; return; fi
+  if [ "$apply" = 0 ]; then say todo "secret $name" "shared, read from 1Password by --apply"; explain "$name"; return; fi
   explain "$name"
-  value=""
-  if [ -n "${FLEET_OP_ITEM:-}" ]; then value="$(op read "$FLEET_OP_ITEM/$name" 2>/dev/null || true)"; fi
+  item_get "$name"; value="$ITEM_VALUE"
   [ -n "$value" ] || value="$(ask_hidden "$name")"
   # An answer that is a 1Password secret reference is resolved, never stored as text.
   if [[ "$value" == op://* ]]; then
-    value="$(op read "$value" 2>/dev/null || true)"
-    if [ -z "$value" ]; then say todo "secret $name" "skipped, 1Password could not read that reference"; continue; fi
+    value="$(op read --account "$FLEET_OP_ACCOUNT" "$value" 2>/dev/null || true)"
+    if [ -z "$value" ]; then say todo "secret $name" "skipped, 1Password could not read that reference"; return; fi
   fi
   if [ -n "$value" ]; then set_secret "$name" "$value"; else say todo "secret $name" "skipped, no value given"; fi
-done
+}
+
+# A push token for Renovate expires; the item records when, as YYYY-MM-DD.
+check_token_expiry() {
+  local exp today soon
+  exp="$(op_get RENOVATE_PUSH_TOKEN_EXPIRES)"
+  [ -n "$exp" ] || return 0
+  if ! [[ "$exp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then say note "renovate token" "RENOVATE_PUSH_TOKEN_EXPIRES is not a YYYY-MM-DD date"; return; fi
+  today="$(date -u +%F)"
+  soon="$(date -u -v+30d +%F 2>/dev/null || date -u -d '+30 days' +%F)"
+  if [[ "$exp" < "$today" ]]; then say todo "renovate token" "expired $exp; make a new one and update the item"
+  elif [[ "$exp" < "$soon" || "$exp" == "$soon" ]]; then say todo "renovate token" "expires $exp; make a new one and update the item"
+  else say note "renovate token" "expires $exp"; fi
+}
+
+section "Shared across the fleet: the same values as in every other fleet repo, read from the 1Password item $FLEET_OP_ITEM. Paste a value or a 1Password reference (op://...) if it cannot be read."
+for name in $SHARED; do shared_secret "$name"; done
+if fleet_org_app_visible; then
+  say ok "secret RENOVATE_PUSH_TOKEN" "not needed, GitHub App"
+else
+  shared_secret RENOVATE_PUSH_TOKEN
+  check_token_expiry
+fi
 
 # PREVIEW_SECRET: per-preview passwords are derived from it and the site name, so each repo can have its own.
 section "Previews"
@@ -122,15 +166,19 @@ elif [ "$apply" = 0 ]; then say todo "secret PREVIEW_SECRET" "generated by --app
 else set_secret PREVIEW_SECRET "$(openssl rand -hex 32)"; fi
 explain PREVIEW_SECRET
 
-# Variables, copied from the reference repo
+# Variables: from the reference repo, else from the item
 for name in $VARIABLES; do
   if has "$have_vars" "$name"; then say ok "variable $name" "already set"
-  elif [ -z "$like" ]; then say todo "variable $name" "missing; pass --like <repo> to copy it"
+  elif fleet_org_has variable "$name"; then say ok "variable $name" "organisation"
   else
-    value="$(gh variable get "$name" --repo "$like" 2>/dev/null || true)"
-    if [ -z "$value" ]; then say todo "variable $name" "not found on $like"
-    elif [ "$apply" = 0 ]; then say todo "variable $name" "copied from $like by --apply"
-    else gh variable set "$name" --repo "$repo" --body "$value"; say ok "variable $name" "copied from $like"; fi
+    value=""; from=""
+    if [ -n "$like" ]; then value="$(gh variable get "$name" --repo "$like" 2>/dev/null || true)"; from="$like"; fi
+    if [ -z "$value" ] && [ "$apply" = 1 ]; then item_get "$name"; value="$ITEM_VALUE"; from="1Password"; fi
+    if [ "$apply" = 0 ]; then
+      if [ -n "$value" ]; then say todo "variable $name" "copied from $from by --apply"
+      else say todo "variable $name" "read from 1Password by --apply${like:+, or copied from $like}"; fi
+    elif [ -z "$value" ]; then say todo "variable $name" "no value in ${like:+$like or }1Password"
+    else gh variable set "$name" --repo "$repo" --body "$value"; say ok "variable $name" "copied from $from"; fi
   fi
   explain "$name"
 done

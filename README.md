@@ -280,24 +280,40 @@ Stays manual:
 ### Setting the secrets
 
 `scripts/onboard-secrets.sh` lists a repo's fleet secrets and variables and, with `--apply`, sets the
-missing ones. A secret that is already set is never read or replaced. Run it in your own terminal.
+missing ones. A secret that is already set is never read or replaced, and no value is ever printed.
 
 ```bash
 scripts/onboard-secrets.sh Feedsystem/site                              # dry run
-FLEET_OP_ITEM="op://<vault>/<item>" scripts/onboard-secrets.sh Feedsystem/site --like Feedsystem/nfi --apply
+scripts/onboard-secrets.sh Feedsystem/site --like Feedsystem/nfi --apply
 ```
+
+The shared values live in one 1Password item, by default `op://tek_admin/Craft Fleet CI` in the account
+`netlife.1password.com`. `FLEET_OP_ITEM` and `FLEET_OP_ACCOUNT` override them. Each field is labelled with
+the exact GitHub name: `FORGE_API_TOKEN`, `PREVIEW_BASIC_AUTH_PASSWORD`, `SNAPSHOT_READ_KEY`,
+`SNAPSHOT_READ_SECRET`, `SNAPSHOT_WRITE_KEY`, `SNAPSHOT_WRITE_SECRET`, `RENOVATE_PUSH_TOKEN`, `FORGE_ORG`,
+`FORGE_PREVIEW_SERVER_ID`, and `RENOVATE_PUSH_TOKEN_EXPIRES` (a `YYYY-MM-DD` date). When the item cannot
+be read, the script says so once (`note 1password:`) and asks for the values with hidden input instead.
 
 | Kind | Names | Where the value comes from |
 | --- | --- | --- |
-| shared | `FORGE_API_TOKEN`, `PREVIEW_BASIC_AUTH_PASSWORD`, `SNAPSHOT_READ_KEY`, `SNAPSHOT_READ_SECRET`, `SNAPSHOT_WRITE_KEY`, `SNAPSHOT_WRITE_SECRET` | the 1Password item named by `FLEET_OP_ITEM` (one field per secret name), otherwise a hidden prompt, where an answer starting with `op://` is read as a 1Password secret reference |
+| shared | `FORGE_API_TOKEN`, `PREVIEW_BASIC_AUTH_PASSWORD`, `SNAPSHOT_READ_KEY`, `SNAPSHOT_READ_SECRET`, `SNAPSHOT_WRITE_KEY`, `SNAPSHOT_WRITE_SECRET`, `RENOVATE_PUSH_TOKEN` | the 1Password item, one field per name; if it cannot be read, a hidden prompt, where an answer starting with `op://` is read as a 1Password secret reference |
 | generated | `PREVIEW_SECRET`, `SOURCE_DB_PASSWORD`, `SOURCE_SSH_KEY` | made by the script and kept nowhere else; a lost one is replaced by a new run |
 | asked | `SOURCE_DB_HOST`, `SOURCE_DB_NAME`, `SOURCE_DB_USER`, `SOURCE_SSH_HOST`, `SOURCE_SSH_USER` | prompts with defaults (`127.0.0.1`, `snapshot_<repo name>` so sites on one database server never share a user, `forge`) |
-| variables | `FORGE_ORG`, `FORGE_PREVIEW_SERVER_ID` | copied from the `--like` repo |
+| variables | `FORGE_ORG`, `FORGE_PREVIEW_SERVER_ID` | copied from the `--like` repo, otherwise read from the item |
+
+A name the GitHub organisation already provides to the repo (an organisation secret or variable) is
+reported as `ok ... organisation` and not set on the repo. If the token may not read the organisation's
+names (HTTP 403), the script cannot tell and sets the value on the repo. `RENOVATE_PUSH_TOKEN` is needed
+only when no GitHub App supplies one: with the `RENOVATE_APP_CLIENT_ID` variable and the
+`RENOVATE_APP_PRIVATE_KEY` secret both visible at organisation level it is skipped. Otherwise the script
+reads `RENOVATE_PUSH_TOKEN_EXPIRES` and reports `todo renovate token` when the token expires within 30
+days (or has expired), and a `note` before that.
 
 The generated database password and SSH public key must be installed on the production server. The
-script writes the user name, password and database for Forge's database page, the equivalent `CREATE USER` statement, and the public key to a file only you can read and prints its
-path. For Craft Cloud sites (`--host cloud`) it handles the shared secrets only. As organization
-secrets the shared six would not need setting per repo; that takes an organization admin.
+script writes the user name, password and database for Forge's database page, the equivalent `CREATE USER`
+statement, and the public key to a file only you can read and prints its path. That file holds the
+password, so a person has to open it. For Craft Cloud sites (`--host cloud`) it handles the shared
+secrets only.
 
 ## Back-merge to develop
 
@@ -329,6 +345,7 @@ scripts/scrub.sql       anonymization applied to the throwaway copy, never to th
 scripts/onboard.sh      onboard a site or report its drift (dry run by default)
 scripts/onboard-files.sh  local file checks for onboard.sh
 scripts/onboard-secrets.sh  set a site's missing secrets and variables (dry run by default)
+scripts/fleet-lib.sh    sourced helpers: 1Password item defaults, op_get, organisation secret lookups
 scripts/manifest.sh     resolve .netlife/fleet.json with defaults into KEY=value lines
 fleet.schema.json       JSON Schema for .netlife/fleet.json
 .github/workflows/verify.yml     reusable verify workflow for site repos
