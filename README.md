@@ -316,8 +316,20 @@ days (or has expired), and a `note` before that.
 The generated database password and SSH public key must be installed on the production server. The
 script writes the user name, password and database for Forge's database page, the equivalent `CREATE USER`
 statement, and the public key to a file only you can read and prints its path. That file holds the
-password, so a person has to open it. For Craft Cloud sites (`--host cloud`) it handles the shared
-secrets only.
+password, so a person has to open it.
+
+Craft Cloud sites (`--host cloud`) have no server steps and no SSH secrets. Besides the shared
+secrets the script sets the four `CRAFT_CLOUD_*` secrets and the database secrets from the Cloud
+console's production environment: `DB_*` when the repo has `.github/workflows/backup-database.yml`,
+`SOURCE_DB_*` otherwise. Nothing is generated. The signing key and database password are read from
+1Password references, and the other values are flags (or asked for in a terminal):
+
+```bash
+scripts/onboard-secrets.sh Feedsystem/nfi --host cloud \
+  --cloud-project-id PROJECT --cloud-environment-id ENV --cloud-asset-cdn true \
+  --signing-key-ref 'op://Client/Cloud/signing key' \
+  --db-host HOST --db-name NAME --db-user USER --db-password-ref 'op://Client/Cloud/db password' --apply
+```
 
 ## Back-merge to develop
 

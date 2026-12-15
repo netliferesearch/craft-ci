@@ -22,6 +22,10 @@ case "\$1 \$2" in
   "variable set") : ;;
   "api repos/"*)
     case "\$2" in
+      *contents/.github/workflows/backup-database.yml)
+        [ -f "\$T/gh/backup-200" ] && exit 0
+        [ -f "\$T/gh/backup-500" ] && { echo "gh: HTTP 500" >&2; exit 1; }
+        echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
       *organization-secrets*) f="\$T/gh/org-secrets" ;;
       *organization-variables*) f="\$T/gh/org-variables" ;;
       *) exit 1 ;;
@@ -100,11 +104,78 @@ test_servebolt_steps_have_sql_only_and_dry_run_explains() {
   assert_eq 1 "$(grep -c 'for the user site on 203.0.113.5' "$steps")" "ssh user in steps"
 }
 
-test_cloud_handles_shared_only() {
+test_cloud_sets_console_values_and_refs() {
   setup "$ALL_SHARED_PLUS PREVIEW_SECRET" "FORGE_ORG FORGE_PREVIEW_SERVER_ID"
-  run "$R" --host cloud
-  assert_eq 0 "$CODE" "exit"
-  assert_eq 0 "$(grep -c 'SOURCE_' "$T/out")" "no source secrets"
+  printf 'sig-value' > "$T/op/signing"
+  run "$R" --host cloud --cloud-project-id p1 --cloud-environment-id e1 --cloud-asset-cdn true --signing-key-ref op://Client/Cloud/signing --apply
+  assert_eq p1 "$(cat "$T/set/CRAFT_CLOUD_PROJECT_ID")" "project"
+  assert_eq e1 "$(cat "$T/set/CRAFT_CLOUD_ENVIRONMENT_ID")" "environment"
+  assert_eq true "$(cat "$T/set/CRAFT_CLOUD_USE_ASSET_CDN")" "cdn"
+  assert_eq sig-value "$(cat "$T/set/CRAFT_CLOUD_SIGNING_KEY")" "signing key from op"
+  assert_eq 0 "$(grep -c 'sig-value' "$T/out")" "key not printed"
+  assert_eq 0 "$(grep -c 'SOURCE_SSH' "$T/out")" "no ssh secrets"
+}
+
+test_cloud_with_backup_uses_db_names() {
+  setup "$ALL_SHARED_PLUS PREVIEW_SECRET" "FORGE_ORG FORGE_PREVIEW_SERVER_ID"
+  touch "$T/gh/backup-200"; printf 'pw' > "$T/op/password"
+  run "$R" --host cloud --db-host h --db-name n --db-user u --db-password-ref op://Client/DB/password --apply
+  assert_eq h "$(cat "$T/set/DB_HOST")" "host"
+  assert_eq n "$(cat "$T/set/DB_NAME")" "name"
+  assert_eq u "$(cat "$T/set/DB_USER")" "user"
+  assert_eq pw "$(cat "$T/set/DB_PASSWORD")" "password"
+  assert_eq no "$(was_set SOURCE_DB_HOST)" "no SOURCE_*"
+}
+
+test_cloud_without_backup_uses_source_names() {
+  setup "$ALL_SHARED_PLUS PREVIEW_SECRET" "FORGE_ORG FORGE_PREVIEW_SERVER_ID"
+  printf 'pw' > "$T/op/password"
+  run "$R" --host cloud --db-host h --db-name n --db-user u --db-password-ref op://Client/DB/password --apply
+  assert_eq h "$(cat "$T/set/SOURCE_DB_HOST")" "host"
+  assert_eq n "$(cat "$T/set/SOURCE_DB_NAME")" "name"
+  assert_eq u "$(cat "$T/set/SOURCE_DB_USER")" "user"
+  assert_eq pw "$(cat "$T/set/SOURCE_DB_PASSWORD")" "given password, not generated"
+  assert_eq no "$(was_set DB_HOST)" "no DB_*"
+  assert_eq no "$(was_set SOURCE_SSH_KEY)" "no ssh key"
+  assert_eq 0 "$(grep -c 'server setup' "$T/out")" "no server setup"
+}
+
+test_cloud_unknown_backup_state_stops_db_part() {
+  setup "$ALL_SHARED_PLUS PREVIEW_SECRET" "FORGE_ORG FORGE_PREVIEW_SERVER_ID"
+  touch "$T/gh/backup-500"
+  run "$R" --host cloud --db-host h --db-name n --db-user u --apply
+  assert_eq 1 "$(grep -c '^todo database: could not tell' "$T/out")" "todo"
+  assert_eq nono "$(was_set DB_HOST)$(was_set SOURCE_DB_HOST)" "nothing set"
+}
+
+test_cloud_rejects_bad_flag_values() {
+  setup "" ""
+  run "$R" --host cloud --signing-key-ref notaref; assert_eq 2 "$CODE" "plain signing key"
+  run "$R" --host cloud --db-password-ref notaref; assert_eq 2 "$CODE" "plain password"
+  run "$R" --host cloud --cloud-asset-cdn yes; assert_eq 2 "$CODE" "cdn value"
+}
+
+test_cloud_unreadable_ref_is_todo() {
+  setup "$ALL_SHARED_PLUS PREVIEW_SECRET" "FORGE_ORG FORGE_PREVIEW_SERVER_ID"
+  run "$R" --host cloud --signing-key-ref op://Client/Cloud/missing --apply
+  assert_eq 1 "$(grep -c '^todo secret CRAFT_CLOUD_SIGNING_KEY: skipped, 1Password could not read that reference' "$T/out")" "todo"
+  assert_eq no "$(was_set CRAFT_CLOUD_SIGNING_KEY)" "not set"
+}
+
+test_cloud_missing_values_are_todo() {
+  setup "$ALL_SHARED_PLUS PREVIEW_SECRET" "FORGE_ORG FORGE_PREVIEW_SERVER_ID"
+  run "$R" --host cloud --apply
+  assert_eq 1 "$CODE" "exit"
+  for n in CRAFT_CLOUD_PROJECT_ID CRAFT_CLOUD_ENVIRONMENT_ID CRAFT_CLOUD_USE_ASSET_CDN CRAFT_CLOUD_SIGNING_KEY; do
+    assert_eq 1 "$(grep -c "^todo secret $n: .*from the Craft Cloud console, production environment" "$T/out")" "$n todo"
+  done
+}
+
+test_skipped_server_parts_leave_no_steps_note() {
+  setup "" ""; fill_item
+  run "$R" --apply
+  assert_eq 0 "$(grep -c 'server setup' "$T/out")" "no note without steps"
+  assert_eq 0 "$(grep -c 'Open it with' "$T/out")" "no explanation lines"
 }
 
 org_secrets_json() { local out="" n; for n in "$@"; do out="$out{\"name\":\"$n\"},"; done; printf '{"secrets":[%s]}' "${out%,}"; }

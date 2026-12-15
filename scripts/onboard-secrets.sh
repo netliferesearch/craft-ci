@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Set the repo secrets and variables a fleet site needs, with as little typing as possible.
 # Usage: onboard-secrets.sh <owner>/<repo> [--host forge|servebolt|cloud] [--like <owner>/<repo>]
-#   [--db-host H] [--db-name N] [--db-user U] [--ssh-host H] [--ssh-user U] [--apply]
+#   [--db-host H] [--db-name N] [--db-user U] [--ssh-host H] [--ssh-user U]
+#   [--cloud-project-id ID] [--cloud-environment-id ID] [--cloud-asset-cdn true|false]
+#   [--signing-key-ref op://...] [--db-password-ref op://...] [--apply]
 # Without --apply it only lists what is set and what --apply would do. With --apply it handles
 # the missing names only; a secret that is already set is never read or replaced.
 #
@@ -26,8 +28,12 @@
 # The generated database password and SSH public key have to be installed on the production server.
 # --apply writes those two steps to a file readable only by you and prints its path, so the password
 # never appears in the terminal. The file holds that password, so a person has to open it.
-# Craft Cloud sites: only the shared secrets are handled; DB_* and CRAFT_CLOUD_* come from the
-# Cloud console and the backup template.
+# Craft Cloud sites (--host cloud): the shared secrets plus CRAFT_CLOUD_PROJECT_ID, _ENVIRONMENT_ID,
+# _USE_ASSET_CDN and _SIGNING_KEY, and the database (DB_* when the repo has the backup workflow
+# .github/workflows/backup-database.yml, SOURCE_DB_* otherwise). Those are plain facts from the Cloud
+# console (production environment), given with the flags above and --db-host/--db-name/--db-user;
+# nothing is generated and no SSH secrets or server-setup file exist. The signing key and the
+# database password are read from 1Password references (--signing-key-ref, --db-password-ref).
 # Exit 0: nothing missing. Exit 1: something is still missing. Exit 2: usage error.
 set -euo pipefail
 
@@ -39,10 +45,11 @@ VARIABLES="FORGE_ORG FORGE_PREVIEW_SERVER_ID"
 DB_SECRETS="SOURCE_DB_HOST SOURCE_DB_NAME SOURCE_DB_USER SOURCE_DB_PASSWORD"
 SSH_SECRETS="SOURCE_SSH_HOST SOURCE_SSH_USER SOURCE_SSH_KEY"
 
-usage() { echo "usage: onboard-secrets.sh <owner>/<repo> [--host forge|servebolt|cloud] [--like <owner>/<repo>] [--db-host H] [--db-name N] [--db-user U] [--ssh-host H] [--ssh-user U] [--apply]" >&2; exit 2; }
+usage() { echo "usage: onboard-secrets.sh <owner>/<repo> [--host forge|servebolt|cloud] [--like <owner>/<repo>] [--db-host H] [--db-name N] [--db-user U] [--ssh-host H] [--ssh-user U] [--cloud-project-id ID] [--cloud-environment-id ID] [--cloud-asset-cdn true|false] [--signing-key-ref op://...] [--db-password-ref op://...] [--apply]" >&2; exit 2; }
 
 repo="" host=forge like="" apply=0
 db_host="" db_name="" db_user="" ssh_host="" ssh_user=""
+cloud_project="" cloud_env="" cloud_cdn="" signing_ref="" db_password_ref=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) [ $# -ge 2 ] || usage; host="$2"; shift 2 ;;
@@ -52,6 +59,11 @@ while [ $# -gt 0 ]; do
     --db-user) [ $# -ge 2 ] || usage; db_user="$2"; shift 2 ;;
     --ssh-host) [ $# -ge 2 ] || usage; ssh_host="$2"; shift 2 ;;
     --ssh-user) [ $# -ge 2 ] || usage; ssh_user="$2"; shift 2 ;;
+    --cloud-project-id) [ $# -ge 2 ] || usage; cloud_project="$2"; shift 2 ;;
+    --cloud-environment-id) [ $# -ge 2 ] || usage; cloud_env="$2"; shift 2 ;;
+    --cloud-asset-cdn) [ $# -ge 2 ] || usage; [[ "$2" =~ ^(true|false)$ ]] || usage; cloud_cdn="$2"; shift 2 ;;
+    --signing-key-ref) [ $# -ge 2 ] || usage; [[ "$2" == op://* ]] || usage; signing_ref="$2"; shift 2 ;;
+    --db-password-ref) [ $# -ge 2 ] || usage; [[ "$2" == op://* ]] || usage; db_password_ref="$2"; shift 2 ;;
     --apply) apply=1; shift ;;
     -*) usage ;;
     *) [ -z "$repo" ] || usage; repo="$1"; shift ;;
@@ -209,8 +221,56 @@ for name in $VARIABLES; do
 done
 
 if [ "$host" = cloud ]; then
-  section "Snapshot source"
-  say note "source secrets" "Craft Cloud: set DB_* and CRAFT_CLOUD_* from the Cloud console and the backup template"
+  section "Craft Cloud: values from the Cloud console, production environment. The signing key and database password are read from 1Password references."
+  where_cloud="from the Craft Cloud console, production environment"
+  # Read a 1Password reference; empty when it cannot be read.
+  read_ref() { op read --account "$FLEET_OP_ACCOUNT" "$1" 2>/dev/null || true; }
+  cloud_secret() { # NAME VALUE  (empty VALUE: todo)
+    if [ -n "$2" ]; then set_secret "$1" "$2"; else say todo "secret $1" "skipped, no value given ($where_cloud)"; fi
+  }
+  # NAME VALUE-FLAG PROMPT: a flag value, else asked in a terminal.
+  cloud_plain() {
+    local name="$1"
+    if has "$have_secrets" "$name"; then say ok "secret $name" "already set"; return; fi
+    if [ "$apply" = 0 ]; then say todo "secret $name" "$where_cloud; give it as a flag to --apply"; return; fi
+    cloud_secret "$name" "$(ask "$3" "" "$2")"
+  }
+  # NAME REF PROMPT: a 1Password reference, else asked (hidden) in a terminal.
+  cloud_ref() {
+    local name="$1" value=""
+    if has "$have_secrets" "$name"; then say ok "secret $name" "already set"; return; fi
+    if [ "$apply" = 0 ]; then say todo "secret $name" "$where_cloud; give a 1Password reference as a flag to --apply"; return; fi
+    if [ -n "$2" ]; then
+      value="$(read_ref "$2")"
+      if [ -z "$value" ]; then say todo "secret $name" "skipped, 1Password could not read that reference"; return; fi
+    else
+      value="$(ask_hidden "$3")"
+      if [[ "$value" == op://* ]]; then
+        value="$(read_ref "$value")"
+        if [ -z "$value" ]; then say todo "secret $name" "skipped, 1Password could not read that reference"; return; fi
+      fi
+    fi
+    cloud_secret "$name" "$value"
+  }
+  cloud_plain CRAFT_CLOUD_PROJECT_ID "$cloud_project" "Craft Cloud project ID"
+  cloud_plain CRAFT_CLOUD_ENVIRONMENT_ID "$cloud_env" "Craft Cloud production environment ID"
+  cloud_plain CRAFT_CLOUD_USE_ASSET_CDN "$cloud_cdn" "Use the asset CDN (true or false)"
+  cloud_ref CRAFT_CLOUD_SIGNING_KEY "$signing_ref" "Craft Cloud signing key"
+
+  # The backup template keeps the database in DB_*; a site without it uses SOURCE_DB_*.
+  section "Database (direct connection to the Cloud database with read-only credentials)"
+  backup_state=none
+  if berr="$(gh api "repos/$repo/contents/.github/workflows/backup-database.yml" 2>&1 >/dev/null)"; then backup_state=yes
+  elif [[ "$berr" == *404* ]]; then backup_state=no
+  else say todo "database" "could not tell whether the repo has the backup workflow ($berr); rerun, or set the database secrets by hand"; fi
+  if [ "$backup_state" != none ]; then
+    if [ "$backup_state" = yes ]; then prefix=DB_; else prefix=SOURCE_DB_; fi
+    say note "database names" "$([ "$backup_state" = yes ] && echo "backup workflow found, using DB_*" || echo "no backup workflow, using SOURCE_DB_*")"
+    cloud_plain "${prefix}HOST" "$db_host" "Database host (from the Cloud console)"
+    cloud_plain "${prefix}NAME" "$db_name" "Database name"
+    cloud_plain "${prefix}USER" "$db_user" "Read-only database user"
+    cloud_ref "${prefix}PASSWORD" "$db_password_ref" "Database password"
+  fi
   exit "$status"
 fi
 
@@ -235,7 +295,7 @@ if [ "$apply" = 0 ]; then
   exit "$status"
 fi
 
-steps=""
+steps="" steps_written=0
 if [ -n "$missing_db$missing_ssh" ]; then
   steps="$(mktemp -d)/server-setup.txt"
   ( umask 077; echo "Server setup for $repo. Delete this file when both steps are done." > "$steps" )
@@ -259,6 +319,7 @@ if [ -n "$missing_db" ]; then
     set_secret SOURCE_DB_NAME "$db_name"
     set_secret SOURCE_DB_USER "$db_user"
     set_secret SOURCE_DB_PASSWORD "$db_password"
+    steps_written=1
     {
       echo; echo "1. Create the read-only database user on the production server."
       if [ "$host" = forge ]; then cat <<EOF
@@ -298,6 +359,7 @@ if [ -n "$missing_ssh" ]; then
     ssh-keygen -q -t ed25519 -N "" -C "craft-ci snapshot ${repo#*/}" -f "$keydir/key"
     set_secret SOURCE_SSH_HOST "$ssh_host"
     set_secret SOURCE_SSH_USER "$ssh_user"
+    steps_written=1
     gh secret set SOURCE_SSH_KEY --repo "$repo" < "$keydir/key"
     say ok "secret SOURCE_SSH_KEY" "set"
     cat >> "$steps" <<EOF
@@ -311,7 +373,9 @@ EOF
   fi
 fi
 
-if [ -n "$steps" ]; then
+if [ -n "$steps" ] && [ "$steps_written" = 0 ]; then
+  rm -rf "$(dirname "$steps")"
+elif [ -n "$steps" ]; then
   echo
   echo "       Open it with: less $steps"
   echo "       It holds the database password, so delete it when the steps are done. Then run the Snapshot workflow once."
