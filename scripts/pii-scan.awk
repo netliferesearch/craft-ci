@@ -1,5 +1,5 @@
 # Reads a SQL dump on stdin and prints "<table>\t<emails>\t<phones>" for every table with matches.
-# Never prints a matched value. Only text inside quoted SQL values is examined. POSIX awk only.
+# Never prints a matched value. Only INSERT lines are read, and only text inside quoted SQL values is examined. POSIX awk only.
 # Allow-list: addresses at example.com, example.test, netlife.no, netlife.com, feed.no (and subdomains), which
 # covers scripts/scrub.sql's replacement user<id>@example.test. scrub.sql's other replacement,
 # scrubbed-<id> for GraphQL tokens, holds no address or number.
@@ -12,6 +12,8 @@ function allowed(addr,    d) {
 
 # Examines one quoted value: adds to e (e-mails) and p (phones).
 function scan(s,    pre, post, rest, addr) {
+  # Craft uids and other UUID-shaped values are identifiers, never personal data.
+  if (length(s) == 36 && s ~ /^[0-9A-Fa-f]+-[0-9A-Fa-f]+-[0-9A-Fa-f]+-[0-9A-Fa-f]+-[0-9A-Fa-f]+$/) return
   rest = s
   while (match(rest, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z][A-Za-z]+/)) {
     addr = substr(rest, RSTART, RLENGTH)
@@ -22,18 +24,19 @@ function scan(s,    pre, post, rest, addr) {
   while (match(rest, /(\+47 ?)?[49][0-9][0-9] ?[0-9][0-9] ?[0-9][0-9][0-9]/)) {
     pre = (RSTART > 1) ? substr(rest, RSTART - 1, 1) : ""
     post = substr(rest, RSTART + RLENGTH, 1)
-    if (pre !~ /[0-9]/ && post !~ /[0-9]/) p++
+    if (pre !~ /[0-9A-Za-z-]/ && post !~ /[0-9A-Za-z-]/) p++
     rest = substr(rest, 1, RSTART - 1) " " substr(rest, RSTART + RLENGTH)
   }
 }
 
 {
   line = $0
+  if (line ~ /^CREATE TABLE/) { table = ""; next }
+  if (line !~ /^INSERT INTO /) next
   if (match(line, /INSERT INTO `[^`]+`/)) {
     table = substr(line, RSTART + 13, RLENGTH - 14)
     if (!(table in seen)) { seen[table] = 1; order[++n] = table }
   }
-  if (line ~ /^(CREATE|DROP|--|\/\*)/) next
   if (table == "") next
   e = 0; p = 0
   np = split(line, parts, "'")

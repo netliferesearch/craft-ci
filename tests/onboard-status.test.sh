@@ -38,7 +38,7 @@ EOF
 printf 'AWS_ACCESS_KEY_ID=%s AWS_SECRET_ACCESS_KEY=%s ARGS=%s\n' "\$AWS_ACCESS_KEY_ID" "\$AWS_SECRET_ACCESS_KEY" "\$*" >> "$T/aws.log"
 case "\$1 \$2" in
   "s3api head-object") [ -f "$T/aws/head" ] && cat "$T/aws/head" || exit 255 ;;
-  "s3 cp") cat "$T/aws/dump.gz" ;;
+  "s3 cp") [ -f "$T/aws/cp-fail" ] && { echo "AccessDenied nordmann" >&2; exit 1; }; cat "$T/aws/dump.gz" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -81,18 +81,58 @@ test_old_dump_is_a_note() {
   assert_eq 0 "$CODE" "exit"
   assert_eq 1 "$(has '^note snapshot dump: 50 hours old$')" "note"
 }
+manifest() { printf '{"content":"%s"}' "$(printf '%s' "$1" | base64 | tr -d '\n')" > "$T/gh/manifest"; }
 test_slug_from_manifest() {
-  setup "$RUN_OK" 5 ""
-  printf '{"content":"%s"}' "$(printf '{"slug":"abc"}' | base64 | tr -d '\n')" > "$T/gh/manifest"
+  setup "$RUN_OK" 5 ""; manifest '{"slug":"abc"}'
   run "$R"
   assert_eq 0 "$CODE" "exit"
   assert_eq 1 "$(grep -c -- '--key snapshots/abc/latest.sql.gz' "$T/aws.log")" "key in aws log"
 }
-test_no_slug() {
+test_slug_derived_from_repo_name() {
+  setup "$RUN_OK" 5 ""; manifest '{}'
+  run "Feedsystem/My-Site"
+  assert_eq 0 "$CODE" "exit"
+  assert_eq 1 "$(grep -c -- '--key snapshots/mysite/latest.sql.gz' "$T/aws.log")" "derived key"
+}
+test_snapshot_key_honoured() {
+  setup "$RUN_OK" 5 ""; manifest '{"slug":"abc","snapshot":{"key":"custom/path.sql.gz"}}'
+  run "$R"
+  assert_eq 1 "$(grep -c -- '--key custom/path.sql.gz' "$T/aws.log")" "custom key"
+}
+test_slug_flag_overrides_manifest() {
+  setup "$RUN_OK" 5 ""; manifest '{"slug":"abc"}'
+  run "$R" --slug zzz
+  assert_eq 1 "$(grep -c -- '--key snapshots/zzz/latest.sql.gz' "$T/aws.log")" "flag key"
+}
+test_no_manifest() {
   setup "$RUN_OK" 5 ""
   run "$R"
   assert_eq 1 "$CODE" "exit"
-  assert_eq 1 "$(has '^todo snapshot dump: no slug, pass --slug$')" "no slug"
+  assert_eq 1 "$(has '^todo snapshot dump: no .netlife/fleet.json, pass --slug$')" "no manifest"
+}
+test_invalid_manifest() {
+  setup "$RUN_OK" 5 ""; manifest '{"slug":"Bad Slug!"}'
+  run "$R"
+  assert_eq 1 "$CODE" "exit"
+  assert_eq 1 "$(has '^todo snapshot dump: manifest invalid, pass --slug$')" "invalid"
+}
+test_runs_not_json() {
+  setup "oops not json" 5 ""
+  run "$R" --slug abc
+  assert_eq 1 "$(has '^todo snapshot run: cannot read runs')" "cannot read"
+}
+test_scan_failure_is_not_clean() {
+  setup "$RUN_OK" 5 dirty; : > "$T/aws/cp-fail"
+  run "$R" --slug abc --scan
+  assert_eq 1 "$CODE" "exit"
+  assert_eq 1 "$(has '^todo personal data: cannot read the dump$')" "failed scan"
+  assert_eq 0 "$(has 'no matches\|nordmann')" "no clean claim, no error text"
+}
+test_scan_truncated_gzip() {
+  setup "$RUN_OK" 5 dirty; head -c 100 "$T/aws/dump.gz" > "$T/aws/cut"; mv "$T/aws/cut" "$T/aws/dump.gz"
+  run "$R" --slug abc --scan
+  assert_eq 1 "$CODE" "exit"
+  assert_eq 1 "$(has '^todo personal data: cannot read the dump$')" "truncated"
 }
 test_scan_clean() {
   setup "$RUN_OK" 5 clean

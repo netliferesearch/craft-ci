@@ -37,7 +37,7 @@ aws_s() {
 
 # 1. Latest snapshot run
 runs="$(gh run list --repo "$repo" --workflow snapshot.yml --limit 1 --json conclusion,createdAt,url 2>/dev/null)" || runs=""
-if [ -z "$runs" ]; then
+if ! jq -e 'type == "array"' <<<"$runs" >/dev/null 2>&1; then
   say "todo snapshot run: cannot read runs of $repo"
 elif [ "$(jq 'length' <<<"$runs" 2>/dev/null)" = 0 ]; then
   say "todo snapshot run: none yet"
@@ -50,18 +50,26 @@ else
 fi
 
 # 2. Dump presence and age
-if [ -z "$slug" ]; then
-  manifest="$(gh api "repos/$repo/contents/.netlife/fleet.json" 2>/dev/null)" || manifest=""
-  slug="$(jq -r '.content // empty' <<<"$manifest" 2>/dev/null | { base64 -d 2>/dev/null || base64 -D 2>/dev/null; } | jq -r '.slug // empty' 2>/dev/null)" || slug=""
-fi
-if [ -z "$slug" ]; then
-  say "todo snapshot dump: no slug, pass --slug"
+key=""
+if [ -n "$slug" ]; then
+  key="snapshots/$slug/latest.sql.gz"
 else
+  # The key comes from manifest.sh, where snapshot.sh gets its upload key (.snapshot.key, slug, repo name).
+  mf="$(mktemp)"; trap 'rm -f "$mf"' EXIT
+  if ! gh api "repos/$repo/contents/.netlife/fleet.json" 2>/dev/null | jq -r '.content // empty' 2>/dev/null \
+       | { base64 -d 2>/dev/null || base64 -D 2>/dev/null; } > "$mf" || [ ! -s "$mf" ]; then
+    say "todo snapshot dump: no .netlife/fleet.json, pass --slug"
+  else
+    mout="$(MANIFEST_NO_REMOTE=1 GITHUB_REPOSITORY="$repo" bash "$HERE/manifest.sh" "$mf" 2>/dev/null)" || mout=""
+    key="$(sed -n 's/^SNAPSHOT_KEY=//p' <<<"$mout")"
+    [ -n "$key" ] || say "todo snapshot dump: manifest invalid, pass --slug"
+  fi
+fi
+if [ -n "$key" ]; then
   read_key="$(op_get SNAPSHOT_READ_KEY)"; read_secret="$(op_get SNAPSHOT_READ_SECRET)"
   if [ -z "$read_key" ] || [ -z "$read_secret" ]; then
     say "todo snapshot dump: cannot read the snapshot read key from 1Password"
   else
-    key="snapshots/$slug/latest.sql.gz"
     head="$(aws_s s3api head-object --bucket "$BUCKET" --key "$key" 2>/dev/null)" || head=""
     modified="$(jq -r '.LastModified // empty' <<<"$head" 2>/dev/null)" || modified=""
     if [ -z "$modified" ]; then
@@ -77,8 +85,10 @@ else
       fi
       # 3. Personal data scan
       if [ "$scan" = 1 ]; then
-        found="$(aws_s s3 cp "s3://$BUCKET/$key" - 2>/dev/null | gunzip -c 2>/dev/null | awk -f "$HERE/pii-scan.awk")"
-        if [ -z "$found" ]; then say "ok personal data: no matches"
+        scan_ok=1
+        found="$(aws_s s3 cp "s3://$BUCKET/$key" - 2>/dev/null | gunzip -c 2>/dev/null | awk -f "$HERE/pii-scan.awk" 2>/dev/null)" || scan_ok=0
+        if [ "$scan_ok" = 0 ]; then say "todo personal data: cannot read the dump"
+        elif [ -z "$found" ]; then say "ok personal data: no matches"
         else
           while IFS=$'\t' read -r tbl em ph; do
             say "todo personal data: $tbl $em e-mail, $ph phone"
