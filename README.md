@@ -331,6 +331,30 @@ scripts/onboard-secrets.sh Feedsystem/nfi --host cloud \
   --db-host HOST --db-name NAME --db-user USER --db-password-ref 'op://Client/Cloud/db password' --apply
 ```
 
+## After the merge
+
+`scripts/onboard-status.sh <owner>/<repo> [--slug S] [--scan]` reports what the merged onboarding PR
+produced. It only reads: it never starts a workflow and never writes. The slug comes from
+`.netlife/fleet.json` unless `--slug` is given. The snapshot read key is read from the shared 1Password
+item (see `scripts/fleet-lib.sh`) and reaches `aws` only through its environment.
+
+```
+ok snapshot run: success <time>                    the latest snapshot.yml run succeeded
+todo snapshot run: none yet                        no run exists, start one from the Actions tab
+todo snapshot run: <conclusion> <time> <url>       the latest run failed or is still going
+ok snapshot dump: snapshots/<slug>/latest.sql.gz, <n> hours old
+note snapshot dump: <n> hours old                  older than 36 hours, check the schedule
+todo snapshot dump: missing                        no dump in the bucket yet
+ok personal data: no matches                       --scan found nothing outside the allow-list
+todo personal data: <table> <n> e-mail, <m> phone  one line per table with matches
+```
+
+`--scan` streams the dump from the bucket through a pipe (`aws s3 cp ... - | gunzip | awk`), nothing is
+stored on disk, and it prints counts per table, never the values found. It counts e-mail addresses
+outside `example.com`, `example.test`, `netlife.no`, `netlife.com` and `feed.no`, and Norwegian phone
+numbers, in quoted SQL values only. A hit means `scripts/scrub.sql` needs a site-specific addition in
+`.netlife/scrub.sql`. Exit code 0 means nothing is missing, 1 that something is, 2 a usage error.
+
 ## Back-merge to develop
 
 Sites that keep a long-lived `develop` branch next to `main` call the reusable workflow
@@ -361,6 +385,8 @@ scripts/scrub.sql       anonymization applied to the throwaway copy, never to th
 scripts/onboard.sh      onboard a site or report its drift (dry run by default)
 scripts/onboard-files.sh  local file checks for onboard.sh
 scripts/onboard-secrets.sh  set a site's missing secrets and variables (dry run by default)
+scripts/onboard-status.sh  report snapshot run, dump age and a personal-data scan after the merge (read only)
+scripts/pii-scan.awk    counts e-mail addresses and phone numbers per table in a SQL dump on stdin
 scripts/fleet-lib.sh    sourced helpers: 1Password item defaults, op_get, organisation secret lookups
 scripts/manifest.sh     resolve .netlife/fleet.json with defaults into KEY=value lines
 fleet.schema.json       JSON Schema for .netlife/fleet.json
