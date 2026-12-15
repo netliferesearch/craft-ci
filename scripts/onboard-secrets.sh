@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Set the repo secrets and variables a fleet site needs, with as little typing as possible.
-# Usage: onboard-secrets.sh <owner>/<repo> [--host forge|servebolt|cloud] [--like <owner>/<repo>] [--apply]
+# Usage: onboard-secrets.sh <owner>/<repo> [--host forge|servebolt|cloud] [--like <owner>/<repo>]
+#   [--db-host H] [--db-name N] [--db-user U] [--ssh-host H] [--ssh-user U] [--apply]
 # Without --apply it only lists what is set and what --apply would do. With --apply it handles
 # the missing names only; a secret that is already set is never read or replaced.
 #
@@ -9,12 +10,16 @@
 #              Renovate push token when no GitHub App supplies one). Read from the shared 1Password
 #              item, one field per secret name (default op://tek_admin/Craft Fleet CI in the account
 #              netlife.1password.com; override with FLEET_OP_ITEM and FLEET_OP_ACCOUNT). When the item
-#              cannot be read, asked for with hidden input; an answer starting with op:// is read from
-#              1Password as a secret reference. An empty answer skips the secret. A name the GitHub
+#              cannot be read and stdin is a terminal, asked for with hidden input (an answer starting
+#              with op:// is read from 1Password as a secret reference); without a terminal the secret
+#              is reported as todo and nothing waits. A name the GitHub
 #              organisation already provides is never set on the repo.
 #   generated  made here and stored nowhere else: PREVIEW_SECRET, the snapshot database password and
 #              the snapshot SSH key. Losing them costs nothing, a new run makes new ones.
-#   asked      plain facts about the production server: SSH host and user, database host and name.
+#   asked      plain facts about the production server: SSH host and user, database host, name and
+#              user. Give them as flags; a missing one is asked for only when stdin is a terminal.
+#              Without a terminal the default is used (127.0.0.1, snapshot_<repo>, and forge on Forge
+#              hosts), and a fact with no default leaves its secrets as todo.
 # Variables (FORGE_ORG, FORGE_PREVIEW_SERVER_ID) are copied from the --like repo, else read from the
 # item, unless the organisation provides them. No secret value is ever printed.
 #
@@ -34,13 +39,19 @@ VARIABLES="FORGE_ORG FORGE_PREVIEW_SERVER_ID"
 DB_SECRETS="SOURCE_DB_HOST SOURCE_DB_NAME SOURCE_DB_USER SOURCE_DB_PASSWORD"
 SSH_SECRETS="SOURCE_SSH_HOST SOURCE_SSH_USER SOURCE_SSH_KEY"
 
-usage() { echo "usage: onboard-secrets.sh <owner>/<repo> [--host forge|servebolt|cloud] [--like <owner>/<repo>] [--apply]" >&2; exit 2; }
+usage() { echo "usage: onboard-secrets.sh <owner>/<repo> [--host forge|servebolt|cloud] [--like <owner>/<repo>] [--db-host H] [--db-name N] [--db-user U] [--ssh-host H] [--ssh-user U] [--apply]" >&2; exit 2; }
 
 repo="" host=forge like="" apply=0
+db_host="" db_name="" db_user="" ssh_host="" ssh_user=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) [ $# -ge 2 ] || usage; host="$2"; shift 2 ;;
     --like) [ $# -ge 2 ] || usage; like="$2"; shift 2 ;;
+    --db-host) [ $# -ge 2 ] || usage; db_host="$2"; shift 2 ;;
+    --db-name) [ $# -ge 2 ] || usage; db_name="$2"; shift 2 ;;
+    --db-user) [ $# -ge 2 ] || usage; db_user="$2"; shift 2 ;;
+    --ssh-host) [ $# -ge 2 ] || usage; ssh_host="$2"; shift 2 ;;
+    --ssh-user) [ $# -ge 2 ] || usage; ssh_user="$2"; shift 2 ;;
     --apply) apply=1; shift ;;
     -*) usage ;;
     *) [ -z "$repo" ] || usage; repo="$1"; shift ;;
@@ -71,6 +82,7 @@ what() {
     SOURCE_DB_HOST) echo "Where MySQL listens, seen from the production server. 127.0.0.1 when the database is on that server." ;;
     SOURCE_DB_NAME) echo "The production database that the nightly snapshot dumps." ;;
     SOURCE_DB_USER) echo "Read-only MySQL user the dump logs in as. One per site, since sites often share a database server." ;;
+    RENOVATE_PUSH_TOKEN) echo "Token the Renovate runner pushes branches with on this repo. Only needed when the Renovate GitHub App is not installed for the repo." ;;
     SOURCE_DB_PASSWORD) echo "Password of that read-only user. Generated here; you give the same one to the server." ;;
     SOURCE_SSH_HOST) echo "Address of the production server. The snapshot job opens an SSH tunnel to it to reach MySQL." ;;
     SOURCE_SSH_USER) echo "Server login for the tunnel. It needs no sudo and no database rights, so an isolated site user is the best choice." ;;
@@ -112,18 +124,24 @@ set_secret() { # name value
   say ok "secret $1" "set"
 }
 
-ask() { # prompt default  → answer on stdout
-  local answer
-  printf '%s%s: ' "$1" "${2:+ [$2]}" >&2
-  IFS= read -r answer || answer=""
-  [ -t 0 ] || echo >&2 # piped input leaves the cursor on the prompt line
+# Prompts are for terminals only. A flag value is used as given; otherwise ask when stdin is a
+# terminal; without a terminal the default (possibly empty) applies and nothing waits.
+ask() { # prompt default flagvalue  → answer on stdout
+  local answer=""
+  if [ -n "${3:-}" ]; then printf '%s' "$3"; return; fi
+  if [ -t 0 ]; then
+    printf '%s%s: ' "$1" "${2:+ [$2]}" >&2
+    IFS= read -r answer || answer=""
+  fi
   printf '%s' "${answer:-$2}"
 }
 
-ask_hidden() { # prompt  → answer on stdout
-  local answer
-  printf '%s (hidden, empty to skip): ' "$1" >&2
-  if [ -t 0 ]; then IFS= read -rs answer || answer=""; echo >&2; else IFS= read -r answer || answer=""; echo >&2; fi
+ask_hidden() { # prompt  → answer on stdout, empty without a terminal
+  local answer=""
+  if [ -t 0 ]; then
+    printf '%s (hidden, empty to skip): ' "$1" >&2
+    IFS= read -rs answer || answer=""; echo >&2
+  fi
   printf '%s' "$answer"
 }
 
@@ -157,7 +175,7 @@ check_token_expiry() {
   else say note "renovate token" "expires $exp"; fi
 }
 
-section "Shared across the fleet: the same values as in every other fleet repo, read from the 1Password item $FLEET_OP_ITEM. Paste a value or a 1Password reference (op://...) if it cannot be read."
+section "Shared across the fleet: the same values as in every other fleet repo, read from the 1Password item $FLEET_OP_ITEM. If it cannot be read, a terminal run asks for a value or a 1Password reference (op://...)."
 for name in $SHARED; do shared_secret "$name"; done
 if fleet_app_visible; then
   say ok "secret RENOVATE_PUSH_TOKEN" "not needed, GitHub App"
@@ -224,15 +242,15 @@ if [ -n "$missing_db$missing_ssh" ]; then
 fi
 
 if [ -n "$missing_db" ]; then
-  echo; echo "Database: three answers, then a password is generated."
+  echo; echo "Database: host, name and user (flags, or asked in a terminal), then a password is generated."
   explain SOURCE_DB_HOST
-  db_host="$(ask "Database host as seen from the server" 127.0.0.1)"
+  db_host="$(ask "Database host as seen from the server" 127.0.0.1 "$db_host")"
   explain SOURCE_DB_NAME
-  db_name="$(ask "Production database name" "")"
+  db_name="$(ask "Production database name" "" "$db_name")"
   explain SOURCE_DB_USER
   # One user per site: sites that share a database server must not share a user name. MySQL allows 32 characters.
   default_user="$(printf 'snapshot_%s' "${repo#*/}" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9' '_' | cut -c1-32)"
-  db_user="$(ask "Read-only database user to create" "$default_user")"
+  db_user="$(ask "Read-only database user to create" "$default_user" "$db_user")"
   if [ -z "$db_name" ]; then
     for name in $missing_db; do say todo "secret $name" "skipped, no database name given"; done
   else
@@ -265,13 +283,16 @@ EOF
 fi
 
 if [ -n "$missing_ssh" ]; then
-  echo; echo "SSH tunnel: two answers, then a key pair is generated."
+  echo; echo "SSH tunnel: host and user (flags, or asked in a terminal), then a key pair is generated."
   explain SOURCE_SSH_HOST
-  ssh_host="$(ask "Production server SSH host or IP" "")"
+  ssh_host="$(ask "Production server SSH host or IP" "" "$ssh_host")"
   explain SOURCE_SSH_USER
-  ssh_user="$(ask "SSH user" forge)"
+  # Only Forge has a conventional login; elsewhere the user must be given.
+  ssh_user="$(ask "SSH user" "$([ "$host" = forge ] && echo forge || true)" "$ssh_user")"
   if [ -z "$ssh_host" ]; then
     for name in $missing_ssh; do say todo "secret $name" "skipped, no SSH host given"; done
+  elif [ -z "$ssh_user" ]; then
+    for name in $missing_ssh; do say todo "secret $name" "skipped, no SSH user given"; done
   else
     keydir="$(mktemp -d)"
     ssh-keygen -q -t ed25519 -N "" -C "craft-ci snapshot ${repo#*/}" -f "$keydir/key"
@@ -292,8 +313,8 @@ fi
 
 if [ -n "$steps" ]; then
   echo
-  say note "server setup" "two steps to do on the production server are in $steps"
   echo "       Open it with: less $steps"
   echo "       It holds the database password, so delete it when the steps are done. Then run the Snapshot workflow once."
+  say note "server setup" "two steps to do on the production server are in $steps"
 fi
 exit "$status"

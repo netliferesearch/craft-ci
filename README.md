@@ -285,27 +285,31 @@ missing ones. A secret that is already set is never read or replaced, and no val
 ```bash
 scripts/onboard-secrets.sh Feedsystem/site                              # dry run
 scripts/onboard-secrets.sh Feedsystem/site --like Feedsystem/nfi --apply
+# no terminal needed: every prompted fact has a flag
+scripts/onboard-secrets.sh Feedsystem/site --like Feedsystem/nfi --db-name sitedb --ssh-host 203.0.113.5 --apply
 ```
+
+Prompts appear only when stdin is a terminal, so the script never waits when run from another program.
 
 The shared values live in one 1Password item, by default `op://tek_admin/Craft Fleet CI` in the account
 `netlife.1password.com`. `FLEET_OP_ITEM` and `FLEET_OP_ACCOUNT` override them. Each field is labelled with
 the exact GitHub name: `FORGE_API_TOKEN`, `PREVIEW_BASIC_AUTH_PASSWORD`, `SNAPSHOT_READ_KEY`,
 `SNAPSHOT_READ_SECRET`, `SNAPSHOT_WRITE_KEY`, `SNAPSHOT_WRITE_SECRET`, `RENOVATE_PUSH_TOKEN`, `FORGE_ORG`,
 `FORGE_PREVIEW_SERVER_ID`, and `RENOVATE_PUSH_TOKEN_EXPIRES` (a `YYYY-MM-DD` date). When the item cannot
-be read, the script says so once (`note 1password:`) and asks for the values with hidden input instead.
+be read, the script says so once (`note 1password:`) and, in a terminal, asks for the values with hidden input instead; without a terminal those secrets are reported as `todo`.
 
 | Kind | Names | Where the value comes from |
 | --- | --- | --- |
-| shared | `FORGE_API_TOKEN`, `PREVIEW_BASIC_AUTH_PASSWORD`, `SNAPSHOT_READ_KEY`, `SNAPSHOT_READ_SECRET`, `SNAPSHOT_WRITE_KEY`, `SNAPSHOT_WRITE_SECRET`, `RENOVATE_PUSH_TOKEN` | the 1Password item, one field per name; if it cannot be read, a hidden prompt, where an answer starting with `op://` is read as a 1Password secret reference |
+| shared | `FORGE_API_TOKEN`, `PREVIEW_BASIC_AUTH_PASSWORD`, `SNAPSHOT_READ_KEY`, `SNAPSHOT_READ_SECRET`, `SNAPSHOT_WRITE_KEY`, `SNAPSHOT_WRITE_SECRET`, `RENOVATE_PUSH_TOKEN` | the 1Password item, one field per name; if it cannot be read, a hidden prompt (terminal only), where an answer starting with `op://` is read as a 1Password secret reference |
 | generated | `PREVIEW_SECRET`, `SOURCE_DB_PASSWORD`, `SOURCE_SSH_KEY` | made by the script and kept nowhere else; a lost one is replaced by a new run |
-| asked | `SOURCE_DB_HOST`, `SOURCE_DB_NAME`, `SOURCE_DB_USER`, `SOURCE_SSH_HOST`, `SOURCE_SSH_USER` | prompts with defaults (`127.0.0.1`, `snapshot_<repo name>` so sites on one database server never share a user, `forge`) |
+| asked | `SOURCE_DB_HOST`, `SOURCE_DB_NAME`, `SOURCE_DB_USER`, `SOURCE_SSH_HOST`, `SOURCE_SSH_USER` | flags `--db-host`, `--db-name`, `--db-user`, `--ssh-host`, `--ssh-user`; a missing one is prompted for only in a terminal, otherwise the default applies (`127.0.0.1`, `snapshot_<repo name>` so sites on one database server never share a user, `forge` on Forge hosts only) or, with no default, the secrets stay `todo` |
 | variables | `FORGE_ORG`, `FORGE_PREVIEW_SERVER_ID` | copied from the `--like` repo, otherwise read from the item |
 
 A name the GitHub organisation already provides to the repo (an organisation secret or variable) is
 reported as `ok ... organisation` and not set on the repo. If the token may not read the organisation's
 names (HTTP 403), the script cannot tell and sets the value on the repo. `RENOVATE_PUSH_TOKEN` is needed
 only when no GitHub App supplies one: with the `RENOVATE_APP_CLIENT_ID` variable and the
-`RENOVATE_APP_PRIVATE_KEY` secret both visible at organisation level it is skipped. Otherwise the script
+`RENOVATE_APP_PRIVATE_KEY` secret both visible, each on the repo or on the organisation, it is skipped. Otherwise the script
 reads `RENOVATE_PUSH_TOKEN_EXPIRES` and reports `todo renovate token` when the token expires within 30
 days (or has expired), and a `note` before that.
 
