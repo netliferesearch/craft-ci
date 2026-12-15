@@ -137,6 +137,22 @@ test_missing_preview_caller_is_todo() {
   assert_eq no "$([ -f "$T/work/.github/workflows/preview.yml" ] && echo yes || echo no)" "--write does not add it"
 }
 
+test_missing_preview_caller_without_preview_block_is_note() {
+  nch_site
+  rm "$T/work/.github/workflows/preview.yml"
+  put .netlife/fleet.json '{"$schema":"'"$SCHEMA_URL"'","slug":"nch"}'
+  run_in_work "$SCRIPT" "$T/work" --host forge
+  assert_eq 0 "$CODE" "exit code unaffected"
+  assert_eq 1 "$(grep -c '^note preview caller: no preview block in .netlife/fleet.json, previews not set up$' "$T/out")" "note line"
+}
+
+test_preview_caller_present_without_preview_block_is_ok() {
+  nch_site
+  put .netlife/fleet.json '{"$schema":"'"$SCHEMA_URL"'","slug":"nch"}'
+  run_in_work "$SCRIPT" "$T/work" --host forge
+  assert_eq 1 "$(grep -c '^ok preview caller: .github/workflows/preview.yml present$' "$T/out")" "ok line"
+}
+
 test_preview_caller_present_is_ok() {
   nch_site
   run_in_work "$SCRIPT" "$T/work" --host forge

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Compare (or with --write, fix) a site checkout's fleet files: .netlife/fleet.json and the workflow callers.
 # Usage: onboard-files.sh <checkout-dir> [--host forge|servebolt|cloud] [--slug S] [--develop B|none] [--write]
-# Prints one line per check: "ok|diff|todo <check>: <detail>", then a last line "host=<host> backup=<yes|no>".
+# Prints one line per check: "ok|diff|todo|note <check>: <detail>", then a last line "host=<host> backup=<yes|no>".
+# A note never changes the exit code.
 # Exit 0: nothing to do. Exit 1: some check is diff or todo. Exit 2: usage error or host not determinable.
 # --write fixes the diffs this script owns (files), never commits, and reports them as "ok ... (written)".
 # The manifest is only created when absent, never rewritten. GITHUB_REPOSITORY names the repo for the default slug.
@@ -42,7 +43,7 @@ backup=no
 status=0
 report() { # state name detail
   echo "$1 $2: $3"
-  if [ "$1" != ok ]; then status=1; fi
+  case "$1" in diff|todo) status=1 ;; esac
 }
 
 # Callers: byte-compare with the example, copy it over with --write.
@@ -174,9 +175,12 @@ else
   report ok "legacy preview config" "none"
 fi
 
-# preview caller: craft-preview's own caller, not written here (it lives in netliferesearch/craft-preview)
+# preview caller: craft-preview's own caller, not written here (it lives in netliferesearch/craft-preview).
+# Required only when the manifest has a preview block; a site without one has no previews.
 if [ -f .github/workflows/preview.yml ]; then
   report ok "preview caller" ".github/workflows/preview.yml present"
+elif ! jq -e 'has("preview")' "$mpath" >/dev/null 2>&1; then
+  report note "preview caller" "no preview block in $mpath, previews not set up"
 else
   report todo "preview caller" "no .github/workflows/preview.yml; copy examples/client-repo/.github/workflows/preview.yml from netliferesearch/craft-preview"
 fi

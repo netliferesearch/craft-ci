@@ -86,20 +86,32 @@ at the first stage that still has work. Tell the developer at each stage where y
 "Stage 5 of 10: secrets") and what comes next.
 
 On a resumed run, do stages 1 to 3 as usual, then also run `scripts/onboard-status.sh <owner>/<repo>`.
-Each open line belongs to a stage; start at the earliest stage that has one:
+Open work is a `diff` or `todo` line, and nothing else. Each one belongs to a stage; start at the
+earliest stage that has one:
 
 | Open line | Stage |
 | --- | --- |
 | `diff` on `topic`, `auto-merge`, `protection`, `dependabot alerts`, `actions create PRs`, `manifest`, `files`, a `caller` or `legacy preview config`; `todo` on `php requirement`, `ddev database`, `scrub` or `preview caller` | 4 |
 | `todo secret ...` from either script, `todo renovate token`, `todo database` | 5 |
-| `todo renovate` (when it names an open PR, that PR only needs merging), `note app` | 6 |
-| `note pr: merge ...` (the onboarding PR is still open), `todo snapshot run`, `todo snapshot dump`, `todo personal data` | 7 |
+| `todo renovate` (when it names an open PR, that PR only needs merging) | 6 |
+| `todo snapshot run`, `todo snapshot dump`, `todo personal data` | 7 |
 | `todo preview label` | 8 |
-| `note deploy` | 9 |
 
-Stages 8 and 9 have no line that turns `ok`. Whether the first preview worked and whether the host
-deploys from `main` are confirmed by asking the developer. When every line is `ok` and the developer
-has confirmed both, go to stage 10.
+The drift check reads the default branch, so while the onboarding PR is open its file lines stay
+`diff` and its `files` line names the PR. Stage 4 is then done up to the merge: carry on from stage 5,
+and come back to the merge in stage 7.
+
+`note` lines are reminders, never open work, and some always appear (`note app`, `note deploy`, and
+`note pr` while the onboarding PR is open). Each is settled by asking the developer:
+
+- `note app`: on the Netlife path, the Renovate App's installation includes the repo (stage 6).
+- `note deploy`: production deploys from `main` (stage 9).
+- `note preview caller` and `note preview label`: the manifest has no `preview` block, so the site has
+  no previews. Ask whether that is intended (stage 4).
+- The first preview worked (stage 8), when the site has previews. No line records it.
+
+The onboarding is complete when the drift check and `scripts/onboard-status.sh` both exit 0 (no
+`diff` or `todo`) and the developer has confirmed the points above. Then go to stage 10.
 
 ## Stage 1: Preflight
 
@@ -213,9 +225,18 @@ accept:
   `.ddev/config.yaml` needs `type: mysql` and `version: "8.0"` under `database`. If this changes the
   database type or version, everyone needs a fresh local import after it lands; say so.
 - Site scrub (`scrub` line). Draft `.netlife/scrub.sql`; see "Drafting the scrub" below.
-- Preview caller (`preview caller` line). craft-preview builds previews through its own caller, which
-  the onboarding scripts do not write. Copy craft-preview's example onto the branch:
-  `gh api repos/netliferesearch/craft-preview/contents/examples/client-repo/.github/workflows/preview.yml --jq .content | base64 -d > <site-clone>/.github/workflows/preview.yml`.
+- Previews (`preview caller` line, and `preview label` from the drift check). A site has previews
+  when `.netlife/fleet.json` has a `preview` block; without one both lines are `note` lines. Ask the
+  developer whether the site should have previews; most fleet sites do. If yes, add `"preview": {}`
+  to the manifest (an empty block takes craft-preview's defaults). `scripts/onboard.sh --apply` writes
+  the manifest only when it is missing, so on a new onboarding add the block after the first
+  `--apply` and run `--apply` again to push it. craft-preview builds previews through its own caller,
+  which the onboarding scripts do not write, so also copy craft-preview's example onto the branch:
+
+  ```bash
+  mkdir -p <site-clone>/.github/workflows
+  gh api repos/netliferesearch/craft-preview/contents/examples/client-repo/.github/workflows/preview.yml --jq .content | base64 -d > <site-clone>/.github/workflows/preview.yml
+  ```
 - Craft Cloud backup template. For a Cloud site with `backup=no`, ask whether it should have the
   off-site backup template before the fleet files are written; the snapshot caller depends on it.
   See the Craft Cloud section of [hosts.md](hosts.md).
@@ -354,8 +375,15 @@ the login.
 
 On a site whose default branch is `develop`, `snapshot.yml` reaches `develop` only through the
 back-merge that runs after the merge to `main`, and until then GitHub will not dispatch it. Check that
-the back-merge ran green first: `gh run list --repo <owner>/<repo> --workflow backmerge.yml --limit 1`.
-If it failed on a conflict, the developer resolves the "Back-merge main" PR before the snapshot can be
+the back-merge ran green after the merge:
+
+```bash
+gh pr view <onboarding PR number> --repo <owner>/<repo> --json mergedAt
+gh run list --repo <owner>/<repo> --workflow backmerge.yml --limit 3 --json databaseId,createdAt,conclusion
+```
+
+Only a run whose `createdAt` is after `mergedAt` counts; if there is none yet, wait and list again. If
+it failed on a conflict, the developer resolves the "Back-merge main" PR before the snapshot can be
 dispatched.
 
 Note the current time, then, after a yes:
@@ -385,8 +413,9 @@ log with `gh run view <run id> --repo <owner>/<repo> --log-failed` and explain t
 
 ## Stage 8: First preview
 
-Follow [first-preview.md](first-preview.md). The drift check's `preview caller` and `preview label`
-lines say whether the caller and the label are in place. Whether a preview was made leaves no lasting
+If the site has no previews (`note preview ...` lines, and the developer confirmed that in stage 4),
+skip this stage. Otherwise follow [first-preview.md](first-preview.md). The drift check's
+`preview caller` and `preview label` lines say whether the caller and the label are in place. Whether a preview was made leaves no lasting
 trace, so ask the developer to confirm when it is done.
 
 ## Stage 9: Host deploys from main

@@ -177,12 +177,17 @@ else
 fi
 
 # The preview label: craft-preview builds a preview for PRs carrying it. Read only; a person creates it.
+# Required only when the manifest has a preview block; a site without one has no previews.
 rc=0; gh_read api "repos/$repo/labels/preview" || rc=$?
-case "$rc" in
-  0) report ok "preview label" "present" ;;
-  4) report todo "preview label" "no label named preview; create it before the first preview" ;;
-  *) report todo "preview label" "cannot read: $GH_ERR" ;;
-esac
+if [ "$rc" -eq 0 ]; then
+  report ok "preview label" "present"
+elif ! jq -e 'has("preview")' "$checkout/.netlife/fleet.json" >/dev/null 2>&1; then
+  report note "preview label" "no preview block in .netlife/fleet.json, previews not set up"
+elif [ "$rc" -eq 4 ]; then
+  report todo "preview label" "no label named preview; create it before the first preview"
+else
+  report todo "preview label" "cannot read: $GH_ERR"
+fi
 
 # Files and PR
 pr_url="" pr_head="" pr_rc=0

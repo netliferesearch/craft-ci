@@ -256,10 +256,12 @@ status checks, and removes required reviews, keeping everything else), enables D
 Actions-created PRs, and writes `.netlife/fleet.json` and the callers on the branch
 `netlife/fleet-onboarding`, opening the PR "Adopt craft-ci fleet configuration" (or pushing to the open
 one). The local file checks live in `scripts/onboard-files.sh`. Secrets and variables are only checked,
-never set. It also reports, read only, whether the site has craft-preview's caller
-(`.github/workflows/preview.yml`, `todo preview caller` when missing; copy it from craft-preview's
-`examples/client-repo`) and a label named `preview` (`todo preview label`), and, when the repo is not yet
-in the Renovate runner's `config.js`, names an open PR on `netliferesearch/renovate` that adds it.
+never set. For a site whose manifest has a `preview` block it also reports, read only, whether the site
+has craft-preview's caller (`.github/workflows/preview.yml`, `todo preview caller` when missing; copy it
+from craft-preview's `examples/client-repo`) and a label named `preview` (`todo preview label`). Without
+a `preview` block both are `note` lines (previews not set up), which do not change the exit code. When
+the repo is not yet in the Renovate runner's `config.js`, the `renovate` line names an open PR on
+`netliferesearch/renovate` that adds it.
 
 Every output line starts with a prefix:
 

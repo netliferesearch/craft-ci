@@ -41,16 +41,14 @@ nch_site() {
   cp "$ROOT/examples/verify.yml" "$T/work/.github/workflows/verify.yml"
   cp "$ROOT/examples/snapshot.yml" "$T/work/.github/workflows/snapshot.yml"
   cp "$ROOT/examples/backmerge.yml" "$T/work/.github/workflows/backmerge.yml"
-  put .github/workflows/preview.yml 'name: Craft preview'
   put .ddev/config.yaml $'name: nch\ndatabase:\n  type: mysql\n  version: "8.0"\n'
   put .netlife/scrub.sql 'select 1;'
   put composer.json '{"require":{"php":"^8.2"},"config":{"platform":{"php":"8.2"}}}'
   ( cd "$T/work" && git add -A && git commit -q -m site && git push -q origin main )
 }
-# A forge checkout with no fleet files at all (craft-preview's caller is there; onboard.sh does not write it).
+# A forge checkout with no fleet files at all.
 bare_site() {
   make_repo
-  put .github/workflows/preview.yml 'name: Craft preview'
   put .ddev/config.yaml $'database:\n  type: mysql\n  version: "8.0"\n'
   put .netlife/scrub.sql 'select 1;'
   put composer.json '{"require":{"php":"^8.2"},"config":{"platform":{"php":"8.2"}}}'
@@ -366,8 +364,15 @@ test_renovate_pr_search_failure_is_tolerated() {
   assert_eq 1 "$(countx "todo renovate: add '$R' to repositories in netliferesearch/renovate config.js" "$T/out")" "plain todo"
 }
 
+# A manifest with a preview block: the site uses previews, so caller and label are required.
+with_previews() {
+  put .netlife/fleet.json '{"$schema":"'"$SCHEMA_URL"'","slug":"nch","preview":{}}'
+  put .github/workflows/preview.yml 'name: Craft preview'
+  ( cd "$T/work" && git add -A && git commit -q -m previews && git push -q origin main )
+}
+
 test_preview_label() {
-  nch_site; compliant_gh
+  nch_site; with_previews; compliant_gh
   run_onboard "$R" --host forge
   assert_eq 1 "$(countx "ok preview label: present" "$T/out")" "ok when present"
   forget "api repos/$R/labels/preview"
@@ -378,6 +383,15 @@ test_preview_label() {
   fail "api repos/$R/labels/preview" "gh: HTTP 500"
   run_onboard "$R" --host forge
   assert_eq 1 "$(count '^todo preview label: cannot read' "$T/out")" "todo when unreadable"
+}
+
+test_preview_label_without_preview_block_is_note() {
+  nch_site; compliant_gh
+  forget "api repos/$R/labels/preview"
+  run_onboard "$R" --host forge
+  assert_eq 1 "$(countx "note preview label: no preview block in .netlife/fleet.json, previews not set up" "$T/out")" "note line"
+  assert_eq 1 "$(countx "note preview caller: no preview block in .netlife/fleet.json, previews not set up" "$T/out")" "caller note passed through"
+  assert_eq 0 "$CODE" "exit code unaffected"
 }
 
 test_unreadable_protection_is_todo_not_applied() {
