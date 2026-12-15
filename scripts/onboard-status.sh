@@ -56,7 +56,11 @@ if [ -n "$slug" ]; then
 else
   # The key comes from manifest.sh, where snapshot.sh gets its upload key (.snapshot.key, slug, repo name).
   mf="$(mktemp)"; trap 'rm -f "$mf"' EXIT
-  if ! gh api "repos/$repo/contents/.netlife/fleet.json" 2>/dev/null | jq -r '.content // empty' 2>/dev/null \
+  gerr="$(mktemp)"; trap 'rm -f "$mf" "$gerr"' EXIT
+  gout="$(gh api "repos/$repo/contents/.netlife/fleet.json" 2>"$gerr")"; gcode=$?
+  if [ "$gcode" -ne 0 ] && ! grep -qiE 'not found|404' "$gerr"; then
+    say "todo snapshot dump: cannot read .netlife/fleet.json (gh failed), pass --slug"
+  elif ! jq -r '.content // empty' 2>/dev/null <<<"$gout" \
        | { base64 -d 2>/dev/null || base64 -D 2>/dev/null; } > "$mf" || [ ! -s "$mf" ]; then
     say "todo snapshot dump: no .netlife/fleet.json, pass --slug"
   else
@@ -70,11 +74,21 @@ if [ -n "$key" ]; then
   if [ -z "$read_key" ] || [ -z "$read_secret" ]; then
     say "todo snapshot dump: cannot read the snapshot read key from 1Password"
   else
-    head="$(aws_s s3api head-object --bucket "$BUCKET" --key "$key" 2>/dev/null)" || head=""
+    aerr="$(mktemp)"
+    head="$(aws_s s3api head-object --bucket "$BUCKET" --key "$key" 2>"$aerr")"; acode=$?
     modified="$(jq -r '.LastModified // empty' <<<"$head" 2>/dev/null)" || modified=""
-    if [ -z "$modified" ]; then
-      say "todo snapshot dump: missing"
+    if [ "$acode" -eq 127 ] || ! command -v aws >/dev/null 2>&1; then
+      say "todo snapshot dump: aws CLI not installed"
+    elif [ "$acode" -ne 0 ] || [ -z "$modified" ]; then
+      if [ "$acode" -ne 0 ] && grep -qiE 'not found|404' "$aerr"; then
+        say "todo snapshot dump: missing"
+      else
+        reason="$(grep -oE 'AccessDenied|Forbidden|403|InvalidAccessKeyId|SignatureDoesNotMatch|ExpiredToken|Could not connect|timed out|Could not resolve|Unable to locate credentials' "$aerr" | head -1)"
+        say "todo snapshot dump: cannot read (${reason:-exit $acode})"
+      fi
+      rm -f "$aerr"
     else
+      rm -f "$aerr"
       then_epoch="$(jq -r 'sub("\\.[0-9]+";"") | sub("\\+00:00$";"Z") | fromdateiso8601' <<<"\"$modified\"" 2>/dev/null)" || then_epoch=""
       if [[ "$then_epoch" =~ ^[0-9]+$ ]]; then
         hours=$(( ($(date +%s) - then_epoch) / 3600 ))
@@ -91,7 +105,12 @@ if [ -n "$key" ]; then
         elif [ -z "$found" ]; then say "ok personal data: no matches"
         else
           while IFS=$'\t' read -r tbl em ph; do
-            say "todo personal data: $tbl $em e-mail, $ph phone"
+            if [ "$tbl" = projectconfig ]; then
+              # projectconfig holds the committed config/project YAML, so a hit there is a review note.
+              say "note personal data: projectconfig $em e-mail, $ph phone (committed project config, review it)"
+            else
+              say "todo personal data: $tbl $em e-mail, $ph phone"
+            fi
           done <<<"$found"
         fi
       fi

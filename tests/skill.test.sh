@@ -23,6 +23,18 @@ test_referenced_scripts_exist() {
   done
 }
 
+test_invoked_scripts_are_executable_in_git() {
+  local files path mode
+  files="$(skill_files)"
+  [ -n "$files" ] || { assert_eq "skill files" "none" "skill files"; return; }
+  # shellcheck disable=SC2086
+  for path in $(grep -oh 'scripts/[A-Za-z0-9._-]\+\.sh' $files | sort -u); do
+    case "$path" in scripts/fleet-lib.sh) continue ;; esac
+    mode="$(git -C "$ROOT" ls-files -s -- "$path" | cut -d' ' -f1)"
+    assert_eq 100755 "$mode" "$path is executable in git"
+  done
+}
+
 test_flags_exist_in_usage() {
   local files name usage flag checked=0
   files="$(skill_files)"

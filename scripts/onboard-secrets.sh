@@ -126,7 +126,7 @@ item_get() { # NAME  → ITEM_VALUE (not stdout: state has to survive)
     if fleet_item_readable; then item_state=ok
     else
       item_state=dead
-      say note 1password "cannot read $FLEET_OP_ITEM in $FLEET_OP_ACCOUNT; sign in with op, or paste the values when asked"
+      say note 1password "cannot read $FLEET_OP_ITEM in $FLEET_OP_ACCOUNT; sign in with op; a terminal run asks for the values, otherwise they stay todo"
     fi
   fi
   [ "$item_state" = ok ] || return 0
@@ -234,14 +234,22 @@ if [ "$host" = cloud ]; then
   cloud_plain() {
     local name="$1"
     if has "$have_secrets" "$name"; then say ok "secret $name" "already set"; return; fi
-    if [ "$apply" = 0 ]; then say todo "secret $name" "$where_cloud; give it as a flag to --apply"; return; fi
+    if [ "$apply" = 0 ]; then
+      if [ -n "$2" ]; then say todo "secret $name" "given, set by --apply"
+      else say todo "secret $name" "$where_cloud; give it as a flag to --apply"; fi
+      return
+    fi
     cloud_secret "$name" "$(ask "$3" "" "$2")"
   }
   # NAME REF PROMPT: a 1Password reference, else asked (hidden) in a terminal.
   cloud_ref() {
     local name="$1" value=""
     if has "$have_secrets" "$name"; then say ok "secret $name" "already set"; return; fi
-    if [ "$apply" = 0 ]; then say todo "secret $name" "$where_cloud; give a 1Password reference as a flag to --apply"; return; fi
+    if [ "$apply" = 0 ]; then
+      if [ -n "$2" ]; then say todo "secret $name" "given, set by --apply"
+      else say todo "secret $name" "$where_cloud; give a 1Password reference as a flag to --apply"; fi
+      return
+    fi
     if [ -n "$2" ]; then
       value="$(read_ref "$2")"
       if [ -z "$value" ]; then say todo "secret $name" "skipped, 1Password could not read that reference"; return; fi

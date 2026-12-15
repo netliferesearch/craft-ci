@@ -20,7 +20,7 @@ setup() { # run json, dump age in hours ("" = missing), dump fixture ("" = none)
 printf '%s\n' "\$*" >> "$T/gh.log"
 case "\$1 \$2" in
   "run list") cat "$T/gh/runs" ;;
-  "api repos/"*) [ -f "$T/gh/manifest" ] && cat "$T/gh/manifest" || exit 1 ;;
+  "api repos/"*) [ -f "$T/gh/manifest" ] && cat "$T/gh/manifest" && exit 0; [ -f "$T/gh/api-fail" ] && { echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
   *) exit 1 ;;
 esac
 EOF
@@ -37,7 +37,9 @@ EOF
 #!/usr/bin/env bash
 printf 'AWS_ACCESS_KEY_ID=%s AWS_SECRET_ACCESS_KEY=%s ARGS=%s\n' "\$AWS_ACCESS_KEY_ID" "\$AWS_SECRET_ACCESS_KEY" "\$*" >> "$T/aws.log"
 case "\$1 \$2" in
-  "s3api head-object") [ -f "$T/aws/head" ] && cat "$T/aws/head" || exit 255 ;;
+  "s3api head-object")
+    [ -f "$T/aws/head-code" ] && { cat "$T/aws/head-msg" >&2; exit "\$(cat "$T/aws/head-code")"; }
+    [ -f "$T/aws/head" ] && cat "$T/aws/head" || { echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2; exit 254; } ;;
   "s3 cp") [ -f "$T/aws/cp-fail" ] && { echo "AccessDenied nordmann" >&2; exit 1; }; cat "$T/aws/dump.gz" ;;
   *) exit 1 ;;
 esac
@@ -109,6 +111,40 @@ test_no_manifest() {
   run "$R"
   assert_eq 1 "$CODE" "exit"
   assert_eq 1 "$(has '^todo snapshot dump: no .netlife/fleet.json, pass --slug$')" "no manifest"
+}
+test_manifest_api_failure_is_not_absent() {
+  setup "$RUN_OK" 5 ""; : > "$T/gh/api-fail"
+  run "$R"
+  assert_eq 1 "$CODE" "exit"
+  assert_eq 0 "$(has 'no .netlife/fleet.json')" "no absence claim"
+  assert_eq 1 "$(has '^todo snapshot dump: cannot read .netlife/fleet.json')" "cannot read"
+}
+test_dump_missing_is_404() {
+  setup "$RUN_OK" "" ""
+  run "$R" --slug abc
+  assert_eq 1 "$CODE" "exit"
+  assert_eq 1 "$(has '^todo snapshot dump: missing$')" "missing"
+}
+test_dump_aws_not_installed() {
+  setup "$RUN_OK" "" ""; echo 127 > "$T/aws/head-code"; echo "aws: command not found" > "$T/aws/head-msg"
+  run "$R" --slug abc
+  assert_eq 1 "$CODE" "exit"
+  assert_eq 1 "$(has '^todo snapshot dump: aws CLI not installed$')" "not installed"
+}
+test_dump_access_denied() {
+  setup "$RUN_OK" "" ""; echo 255 > "$T/aws/head-code"; echo "An error occurred (AccessDenied) when calling HeadObject: nordmann" > "$T/aws/head-msg"
+  run "$R" --slug abc
+  assert_eq 1 "$CODE" "exit"
+  assert_eq 1 "$(has '^todo snapshot dump: cannot read (AccessDenied)$')" "cannot read"
+  assert_eq 0 "$(has 'missing\|nordmann')" "not missing, no error text"
+}
+test_scan_projectconfig_is_a_note() {
+  setup "$RUN_OK" 5 projectconfig
+  run "$R" --slug abc --scan
+  assert_eq 0 "$CODE" "exit, a note is not missing"
+  assert_eq 1 "$(has '^note personal data: projectconfig 1 e-mail, 0 phone')" "note"
+  assert_eq 0 "$(has '^todo personal data')" "no todo"
+  assert_eq 0 "$(grep -ci 'kari\|gmail' "$T/out")" "no values"
 }
 test_invalid_manifest() {
   setup "$RUN_OK" 5 ""; manifest '{"slug":"Bad Slug!"}'

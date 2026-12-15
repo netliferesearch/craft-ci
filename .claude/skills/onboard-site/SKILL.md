@@ -91,8 +91,10 @@ earliest stage that has one:
 
 | Open line | Stage |
 | --- | --- |
-| `diff` on `topic`, `auto-merge`, `protection`, `dependabot alerts`, `actions create PRs`, `manifest`, `files`, a `caller` or `legacy preview config`; `todo` on `php requirement`, `ddev database`, `scrub` or `preview caller` | 4 |
-| `todo secret ...` from either script, `todo renovate token`, `todo database` | 5 |
+| `diff` or `todo` on `topic`, `auto-merge`, `protection`, `dependabot alerts` or `actions create PRs`; `diff` on `manifest`, `files`, a `caller` or `legacy preview config`; `todo` on `php requirement`, `ddev database`, `scrub` or `preview caller` | 4 |
+| `todo files` (the repo's file state could not be read) | 1 |
+| `todo secret ...` from either script, `todo renovate token`, `todo database`, `todo variable FORGE_ORG` or `todo variable FORGE_PREVIEW_SERVER_ID` | 5 |
+| `todo secrets` (the repo's secrets could not be listed: check the developer's permissions), `note 1password` (the shared item cannot be read) | 1 |
 | `todo renovate` (when it names an open PR, that PR only needs merging) | 6 |
 | `todo snapshot run`, `todo snapshot dump`, `todo personal data` | 7 |
 | `todo preview label` | 8 |
@@ -111,13 +113,16 @@ and come back to the merge in stage 7.
 - The first preview worked (stage 8), when the site has previews. No line records it.
 
 The onboarding is complete when the drift check and `scripts/onboard-status.sh` both exit 0 (no
-`diff` or `todo`) and the developer has confirmed the points above. Then go to stage 10.
+`diff` or `todo`) and the developer has confirmed the points above. A resumed run's
+`scripts/onboard-status.sh` runs without `--scan`, so also check that the stage 7 scan was clean or
+that its hits were reviewed and the outcome recorded. Then go to stage 10.
 
 ## Stage 1: Preflight
 
 Run these and report each result in one line:
 
 ```bash
+command -v gh op jq aws openssl ssh-keygen
 gh auth status
 gh api repos/<owner>/<repo> --jq .permissions.admin
 op whoami --account netlife.1password.com
@@ -127,6 +132,9 @@ op item get "Craft Fleet CI" --vault tek_admin --account netlife.1password.com -
 The last command prints field labels only. Run it exactly as written, with the `jq` filter, so no
 value reaches the terminal.
 
+- A tool missing from the `command -v` output: stop and give the install command. On macOS,
+  `brew install gh jq awscli openssl` and `brew install --cask 1password-cli`; `ssh-keygen` ships with
+  macOS and with the OpenSSH client package on Linux.
 - `gh` not logged in: stop and give the fix (`gh auth login`).
 - `admin` not `true`: stop. The developer needs admin on the site repo for branch protection, secrets
   and reading the organisation's secret names. An owner of the repo can grant it.
@@ -406,17 +414,30 @@ When the run is green, scan the uploaded dump for personal data:
 scripts/onboard-status.sh <owner>/<repo> --scan
 ```
 
-The scan prints counts per table, never values. A `todo personal data` line means the scrub missed
-something in that table: go back to "Drafting the scrub" in stage 4, extend `.netlife/scrub.sql` in a
-new PR, and run the snapshot and the scan again before anyone uses previews. A failed run: read the
-log with `gh run view <run id> --repo <owner>/<repo> --log-failed` and explain the failing step.
+The scan prints counts per table, never values. A `todo personal data` line means: review this
+table. It does not prove the scrub missed something. On Craft 5, `elements_sites` holds field content as
+JSON, so published contact addresses and the site's own domain count as hits, and `searchindex` mirrors
+that content. A `note personal data: projectconfig` line is the committed `config/project` YAML and
+needs a look only when the developer suspects a real person's address in it.
+
+The developer looks at the matching values themselves, outside this conversation: import the snapshot
+into their own DDEV and run a query they write and run themselves, so Claude never sees the values.
+They then conclude one of two things:
+
+- The values are personal data: extend `.netlife/scrub.sql` ("Drafting the scrub" in stage 4) in a new
+  PR, then run the snapshot and the scan again before anyone uses previews.
+- The values are published or system content: record that in the header comment of
+  `.netlife/scrub.sql`, so the next reviewer knows the hit was looked at.
+
+Never suggest blanking published content wholesale to silence a hit. A failed run: read the log with
+`gh run view <run id> --repo <owner>/<repo> --log-failed` and explain the failing step.
 
 ## Stage 8: First preview
 
 If the site has no previews (`note preview ...` lines, and the developer confirmed that in stage 4),
 skip this stage. Otherwise follow [first-preview.md](first-preview.md). The drift check's
-`preview caller` and `preview label` lines say whether the caller and the label are in place. Whether a preview was made leaves no lasting
-trace, so ask the developer to confirm when it is done.
+`preview caller` and `preview label` lines say whether the caller and the label are in place. Whether
+a preview was made leaves no lasting trace, so ask the developer to confirm when it is done.
 
 ## Stage 9: Host deploys from main
 

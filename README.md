@@ -278,7 +278,7 @@ exit 0 means the site matches.
 
 Stays manual (the `onboard-site` skill guides each of these):
 
-- Secrets: `scripts/onboard-secrets.sh <owner>/<repo> --like <fleet repo> --apply` sets the missing ones, see below.
+- Secrets: `scripts/onboard-secrets.sh <owner>/<repo> --apply` sets the missing ones, see below.
 - Renovate: add the repo to `repositories` in `netliferesearch/renovate` `config.js`.
 - `composer.json` must name the PHP version in `require`, matching `config.platform.php` (platform `8.2`
   goes with `"php": "^8.2"`). Renovate reads the site's PHP from there only, and skips releases the site

@@ -158,6 +158,15 @@ test_cloud_ref_reads_backup_workflow_from_branch() {
   assert_eq no "$(was_set DB_HOST)" "no DB_* without --ref"
 }
 
+test_cloud_dry_run_distinguishes_given_flags() {
+  setup "$ALL_SHARED_PLUS PREVIEW_SECRET" "FORGE_ORG FORGE_PREVIEW_SERVER_ID"
+  run "$R" --host cloud --cloud-project-id p1 --signing-key-ref op://Client/Cloud/signing
+  assert_eq 1 "$(grep -c '^todo secret CRAFT_CLOUD_PROJECT_ID: given, set by --apply$' "$T/out")" "plain given"
+  assert_eq 1 "$(grep -c '^todo secret CRAFT_CLOUD_SIGNING_KEY: given, set by --apply$' "$T/out")" "ref given"
+  assert_eq 1 "$(grep -c '^todo secret CRAFT_CLOUD_ENVIRONMENT_ID: .*give it as a flag to --apply$' "$T/out")" "plain not given"
+  assert_eq 0 "$(grep -c 'op://Client' "$T/out")" "no reference echoed"
+}
+
 test_ref_must_be_a_branch_name() {
   setup "" ""
   run "$R" --host cloud --ref 'a b'
