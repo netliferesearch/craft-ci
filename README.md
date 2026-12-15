@@ -229,6 +229,12 @@ The workflow hands the three SSH secrets to the script as `SSH_HOST`, `SSH_USER`
 
 ## Onboarding a site
 
+Use `/onboard-site <owner>/<repo>` from a craft-ci checkout. The Claude Code skill in
+`.claude/skills/onboard-site` walks through the whole onboarding, from preflight to the first preview
+and a clean drift check: it runs the scripts below (dry run first, `--apply` only after you say yes),
+explains each `todo`, and points at the steps you do by hand on the production host. It never reads a
+secret value and never merges a PR. The rest of this section describes the scripts it runs.
+
 `scripts/onboard.sh <owner>/<repo>` brings one site into the fleet and later reports drift. It needs
 `gh` logged in with access to the repo.
 
@@ -265,7 +271,7 @@ Exit 0: no `diff` or `todo`. Exit 1: some `diff` or `todo`. Exit 2: usage error,
 cloned, or the host cannot be determined. Run it without `--apply` again after the work below; a clean
 exit 0 means the site matches.
 
-Stays manual:
+Stays manual (the `onboard-site` skill guides each of these):
 
 - Secrets: `scripts/onboard-secrets.sh <owner>/<repo> --like <fleet repo> --apply` sets the missing ones, see below.
 - Renovate: add the repo to `repositories` in `netliferesearch/renovate` `config.js`.
@@ -399,5 +405,6 @@ examples/verify-cloud.yml            verify caller for Craft Cloud sites
 examples/snapshot-cloud-backup.yml   snapshot caller for Craft Cloud sites
 examples/backmerge.yml  caller for the back-merge
 examples/fleet.json     the nch manifest, as a full example
+.claude/skills/onboard-site/  the /onboard-site skill: SKILL.md plus conventions, hosts and first-preview notes
 tests/                  shell tests, run with bash tests/<name>.test.sh
 ```
