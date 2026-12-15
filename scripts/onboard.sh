@@ -293,7 +293,7 @@ else
   fi
   if [ "$host" != cloud ]; then required="$required SOURCE_SSH_HOST SOURCE_SSH_USER SOURCE_SSH_KEY"; fi
 
-  if [ -n "$(where variable RENOVATE_APP_CLIENT_ID)" ] && [ -n "$(where secret RENOVATE_APP_PRIVATE_KEY)" ]; then
+  if fleet_app_visible; then
     report note "app config" "RENOVATE_APP_CLIENT_ID and RENOVATE_APP_PRIVATE_KEY visible, RENOVATE_PUSH_TOKEN not required"
   else
     report note "app config" "RENOVATE_APP_CLIENT_ID variable and RENOVATE_APP_PRIVATE_KEY secret not both visible, RENOVATE_PUSH_TOKEN required"

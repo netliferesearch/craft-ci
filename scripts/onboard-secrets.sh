@@ -85,19 +85,26 @@ have_vars=" $(gh variable list --repo "$repo" --json name --jq '[.[].name] | joi
 has() { [[ "$1" == *" $2 "* ]]; }
 fleet_org_load "$repo"
 
-# Read a field of the shared item. The first read that fails before any has worked means the item
-# cannot be read at all: say so once and stop trying.
-item_dead=0 item_seen=0
-ITEM_VALUE=""
+# "repo", "org" or "" for a secret or variable name (the rule fleet_app_visible needs).
+where() { # kind name
+  local have; if [ "$1" = secret ]; then have="$have_secrets"; else have="$have_vars"; fi
+  if has "$have" "$2"; then echo repo; elif fleet_org_has "$1" "$2"; then echo org; fi
+}
+
+# Read a field of the shared item. The item is probed once, on first use; when it cannot be opened
+# say so once and read nothing from it. A single missing field only leaves that field empty.
+ITEM_VALUE="" item_state=unknown
 item_get() { # NAME  → ITEM_VALUE (not stdout: state has to survive)
   ITEM_VALUE=""
-  [ "$item_dead" = 0 ] || return 0
-  ITEM_VALUE="$(op_get "$1")"
-  if [ -n "$ITEM_VALUE" ]; then item_seen=1
-  elif [ "$item_seen" = 0 ]; then
-    item_dead=1
-    say note 1password "cannot read $FLEET_OP_ITEM in $FLEET_OP_ACCOUNT; sign in with op, or paste the values when asked"
+  if [ "$item_state" = unknown ]; then
+    if fleet_item_readable; then item_state=ok
+    else
+      item_state=dead
+      say note 1password "cannot read $FLEET_OP_ITEM in $FLEET_OP_ACCOUNT; sign in with op, or paste the values when asked"
+    fi
   fi
+  [ "$item_state" = ok ] || return 0
+  ITEM_VALUE="$(op_get "$1")"
 }
 
 set_secret() { # name value
@@ -140,7 +147,7 @@ shared_secret() { # NAME
 # A push token for Renovate expires; the item records when, as YYYY-MM-DD.
 check_token_expiry() {
   local exp today soon
-  exp="$(op_get RENOVATE_PUSH_TOKEN_EXPIRES)"
+  item_get RENOVATE_PUSH_TOKEN_EXPIRES; exp="$ITEM_VALUE"
   [ -n "$exp" ] || return 0
   if ! [[ "$exp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then say note "renovate token" "RENOVATE_PUSH_TOKEN_EXPIRES is not a YYYY-MM-DD date"; return; fi
   today="$(date -u +%F)"
@@ -152,7 +159,7 @@ check_token_expiry() {
 
 section "Shared across the fleet: the same values as in every other fleet repo, read from the 1Password item $FLEET_OP_ITEM. Paste a value or a 1Password reference (op://...) if it cannot be read."
 for name in $SHARED; do shared_secret "$name"; done
-if fleet_org_app_visible; then
+if fleet_app_visible; then
   say ok "secret RENOVATE_PUSH_TOKEN" "not needed, GitHub App"
 else
   shared_secret RENOVATE_PUSH_TOKEN

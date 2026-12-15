@@ -33,6 +33,7 @@ EOF
   cat > "$T/bin/op" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$T/op.log"
+if [ "\$1 \$2" = "item get" ]; then [ -f "$T/op-unreadable" ] && exit 1 || exit 0; fi
 ref=""; for a; do case "\$a" in op://*) ref="\$a" ;; esac; done
 name="\${ref##*/}"; [ -f "$T/op/\$name" ] && cat "$T/op/\$name" || exit 1
 EOF
@@ -173,9 +174,10 @@ test_org_variable_is_not_set_on_repo() {
 }
 
 test_unreadable_item_falls_back_once() {
-  setup "" ""
+  setup "" ""; touch "$T/op-unreadable"; fill_item
   run $'\n\n\n\n\n\n\n\n\n\n\n\n' "$R" --apply
   assert_eq 1 "$(grep -c '^note 1password:' "$T/out")" "one note"
+  assert_eq 0 "$(grep -c -v 'item get' "$T/op.log")" "no field read once the item is unreadable"
   assert_eq 1 "$(grep -c '^todo secret FORGE_API_TOKEN: skipped, no value given' "$T/out")" "falls back to asking"
 }
 
@@ -196,6 +198,22 @@ test_push_token_expiry() {
   printf '%s' "$later" > "$T/op/RENOVATE_PUSH_TOKEN_EXPIRES"
   run "" "$R"
   assert_eq 1 "$(grep -c "^note renovate token: expires $later" "$T/out")" "later is a note"
+}
+
+test_missing_field_skips_only_that_field() {
+  setup "" ""; fill_item; rm "$T/op/SNAPSHOT_READ_KEY"
+  run $'\nx\n\nh\n\n' "$R" --apply
+  assert_eq 0 "$(grep -c '^note 1password:' "$T/out")" "no note"
+  assert_eq 1 "$(grep -c '^todo secret SNAPSHOT_READ_KEY: skipped, no value given' "$T/out")" "that name is a todo"
+  assert_eq no "$(was_set SNAPSHOT_READ_KEY)" "not set"
+  assert_eq yes "$(was_set SNAPSHOT_READ_SECRET)" "others from the item"
+}
+
+test_push_token_not_set_when_app_is_on_the_repo() {
+  setup "RENOVATE_APP_PRIVATE_KEY" "RENOVATE_APP_CLIENT_ID"; fill_item
+  run $'\nx\n\nh\n\n' "$R" --apply
+  assert_eq 1 "$(grep -c '^ok secret RENOVATE_PUSH_TOKEN: not needed, GitHub App' "$T/out")" "reported"
+  assert_eq no "$(was_set RENOVATE_PUSH_TOKEN)" "not set"
 }
 
 run_tests

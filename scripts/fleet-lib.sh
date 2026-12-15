@@ -31,7 +31,15 @@ fleet_org_has() { # kind name
 }
 
 # Succeeds when a GitHub App supplies the Renovate token: the RENOVATE_APP_CLIENT_ID variable and
-# the RENOVATE_APP_PRIVATE_KEY secret are both visible at organisation level.
-fleet_org_app_visible() {
-  fleet_org_has variable RENOVATE_APP_CLIENT_ID && fleet_org_has secret RENOVATE_APP_PRIVATE_KEY
+# the RENOVATE_APP_PRIVATE_KEY secret are each visible on the repo or at organisation level. The
+# caller defines `where kind name`, printing "repo", "org" or nothing (onboard.sh and
+# onboard-secrets.sh both do), so the rule lives here once.
+fleet_app_visible() {
+  [ -n "$(where variable RENOVATE_APP_CLIENT_ID)" ] && [ -n "$(where secret RENOVATE_APP_PRIVATE_KEY)" ]
+}
+
+# Succeeds when the shared item itself can be opened (no field values are read or printed).
+fleet_item_readable() {
+  local ref="${FLEET_OP_ITEM#op://}"
+  op item get "${ref#*/}" --vault "${ref%%/*}" --account "$FLEET_OP_ACCOUNT" --format json >/dev/null 2>&1
 }
