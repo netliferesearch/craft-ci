@@ -229,6 +229,12 @@ The workflow hands the three SSH secrets to the script as `SSH_HOST`, `SSH_USER`
 
 ## Onboarding a site
 
+Use `/onboard-site <owner>/<repo>` from a craft-ci checkout. The Claude Code skill in
+`.claude/skills/onboard-site` walks through the whole onboarding, from preflight to the first preview
+and a clean drift check: it runs the scripts below (dry run first, `--apply` only after you say yes),
+explains each `todo`, and points at the steps you do by hand on the production host. It never reads a
+secret value and never merges a PR. The rest of this section describes the scripts it runs.
+
 `scripts/onboard.sh <owner>/<repo>` brings one site into the fleet and later reports drift. It needs
 `gh` logged in with access to the repo.
 
@@ -250,7 +256,12 @@ status checks, and removes required reviews, keeping everything else), enables D
 Actions-created PRs, and writes `.netlife/fleet.json` and the callers on the branch
 `netlife/fleet-onboarding`, opening the PR "Adopt craft-ci fleet configuration" (or pushing to the open
 one). The local file checks live in `scripts/onboard-files.sh`. Secrets and variables are only checked,
-never set.
+never set. For a site whose manifest has a `preview` block it also reports, read only, whether the site
+has craft-preview's caller (`.github/workflows/preview.yml`, `todo preview caller` when missing; copy it
+from craft-preview's `examples/client-repo`) and a label named `preview` (`todo preview label`). Without
+a `preview` block both are `note` lines (previews not set up), which do not change the exit code. When
+the repo is not yet in the Renovate runner's `config.js`, the `renovate` line names an open PR on
+`netliferesearch/renovate` that adds it.
 
 Every output line starts with a prefix:
 
@@ -265,9 +276,9 @@ Exit 0: no `diff` or `todo`. Exit 1: some `diff` or `todo`. Exit 2: usage error,
 cloned, or the host cannot be determined. Run it without `--apply` again after the work below; a clean
 exit 0 means the site matches.
 
-Stays manual:
+Stays manual (the `onboard-site` skill guides each of these):
 
-- Secrets: `scripts/onboard-secrets.sh <owner>/<repo> --like <fleet repo> --apply` sets the missing ones, see below.
+- Secrets: `scripts/onboard-secrets.sh <owner>/<repo> --apply` sets the missing ones, see below.
 - Renovate: add the repo to `repositories` in `netliferesearch/renovate` `config.js`.
 - `composer.json` must name the PHP version in `require`, matching `config.platform.php` (platform `8.2`
   goes with `"php": "^8.2"`). Renovate reads the site's PHP from there only, and skips releases the site
@@ -280,24 +291,82 @@ Stays manual:
 ### Setting the secrets
 
 `scripts/onboard-secrets.sh` lists a repo's fleet secrets and variables and, with `--apply`, sets the
-missing ones. A secret that is already set is never read or replaced. Run it in your own terminal.
+missing ones. A secret that is already set is never read or replaced, and no value is ever printed.
 
 ```bash
 scripts/onboard-secrets.sh Feedsystem/site                              # dry run
-FLEET_OP_ITEM="op://<vault>/<item>" scripts/onboard-secrets.sh Feedsystem/site --like Feedsystem/nfi --apply
+scripts/onboard-secrets.sh Feedsystem/site --like Feedsystem/nfi --apply
+# no terminal needed: every prompted fact has a flag
+scripts/onboard-secrets.sh Feedsystem/site --like Feedsystem/nfi --db-name sitedb --ssh-host 203.0.113.5 --apply
 ```
+
+Prompts appear only when stdin is a terminal, so the script never waits when run from another program.
+
+The shared values live in one 1Password item, by default `op://tek_admin/Craft Fleet CI` in the account
+`netlife.1password.com`. `FLEET_OP_ITEM` and `FLEET_OP_ACCOUNT` override them. Each field is labelled with
+the exact GitHub name: `FORGE_API_TOKEN`, `PREVIEW_BASIC_AUTH_PASSWORD`, `SNAPSHOT_READ_KEY`,
+`SNAPSHOT_READ_SECRET`, `SNAPSHOT_WRITE_KEY`, `SNAPSHOT_WRITE_SECRET`, `RENOVATE_PUSH_TOKEN`, `FORGE_ORG`,
+`FORGE_PREVIEW_SERVER_ID`, and `RENOVATE_PUSH_TOKEN_EXPIRES` (a `YYYY-MM-DD` date). When the item cannot
+be read, the script says so once (`note 1password:`) and, in a terminal, asks for the values with hidden input instead; without a terminal those secrets are reported as `todo`.
 
 | Kind | Names | Where the value comes from |
 | --- | --- | --- |
-| shared | `FORGE_API_TOKEN`, `PREVIEW_BASIC_AUTH_PASSWORD`, `SNAPSHOT_READ_KEY`, `SNAPSHOT_READ_SECRET`, `SNAPSHOT_WRITE_KEY`, `SNAPSHOT_WRITE_SECRET` | the 1Password item named by `FLEET_OP_ITEM` (one field per secret name), otherwise a hidden prompt, where an answer starting with `op://` is read as a 1Password secret reference |
+| shared | `FORGE_API_TOKEN`, `PREVIEW_BASIC_AUTH_PASSWORD`, `SNAPSHOT_READ_KEY`, `SNAPSHOT_READ_SECRET`, `SNAPSHOT_WRITE_KEY`, `SNAPSHOT_WRITE_SECRET`, `RENOVATE_PUSH_TOKEN` | the 1Password item, one field per name; if it cannot be read, a hidden prompt (terminal only), where an answer starting with `op://` is read as a 1Password secret reference |
 | generated | `PREVIEW_SECRET`, `SOURCE_DB_PASSWORD`, `SOURCE_SSH_KEY` | made by the script and kept nowhere else; a lost one is replaced by a new run |
-| asked | `SOURCE_DB_HOST`, `SOURCE_DB_NAME`, `SOURCE_DB_USER`, `SOURCE_SSH_HOST`, `SOURCE_SSH_USER` | prompts with defaults (`127.0.0.1`, `snapshot_<repo name>` so sites on one database server never share a user, `forge`) |
-| variables | `FORGE_ORG`, `FORGE_PREVIEW_SERVER_ID` | copied from the `--like` repo |
+| asked | `SOURCE_DB_HOST`, `SOURCE_DB_NAME`, `SOURCE_DB_USER`, `SOURCE_SSH_HOST`, `SOURCE_SSH_USER` | flags `--db-host`, `--db-name`, `--db-user`, `--ssh-host`, `--ssh-user`; a missing one is prompted for only in a terminal, otherwise the default applies (`127.0.0.1`, `snapshot_<repo name>` so sites on one database server never share a user, `forge` on Forge hosts only) or, with no default, the secrets stay `todo` |
+| variables | `FORGE_ORG`, `FORGE_PREVIEW_SERVER_ID` | copied from the `--like` repo, otherwise read from the item |
+
+A name the GitHub organisation already provides to the repo (an organisation secret or variable) is
+reported as `ok ... organisation` and not set on the repo. If the token may not read the organisation's
+names (HTTP 403), the script cannot tell and sets the value on the repo. `RENOVATE_PUSH_TOKEN` is needed
+only when no GitHub App supplies one: with the `RENOVATE_APP_CLIENT_ID` variable and the
+`RENOVATE_APP_PRIVATE_KEY` secret both visible, each on the repo or on the organisation, it is skipped. Otherwise the script
+reads `RENOVATE_PUSH_TOKEN_EXPIRES` and reports `todo renovate token` when the token expires within 30
+days (or has expired), and a `note` before that.
 
 The generated database password and SSH public key must be installed on the production server. The
-script writes the user name, password and database for Forge's database page, the equivalent `CREATE USER` statement, and the public key to a file only you can read and prints its
-path. For Craft Cloud sites (`--host cloud`) it handles the shared secrets only. As organization
-secrets the shared six would not need setting per repo; that takes an organization admin.
+script writes the user name, password and database for Forge's database page, the equivalent `CREATE USER`
+statement, and the public key to a file only you can read and prints its path. That file holds the
+password, so a person has to open it.
+
+Craft Cloud sites (`--host cloud`) have no server steps and no SSH secrets. Besides the shared
+secrets the script sets the four `CRAFT_CLOUD_*` secrets and the database secrets from the Cloud
+console's production environment: `DB_*` when the repo has `.github/workflows/backup-database.yml`,
+`SOURCE_DB_*` otherwise. Nothing is generated. The signing key and database password are read from
+1Password references, and the other values are flags (or asked for in a terminal). The backup workflow
+is looked for on the default branch; `--ref BRANCH` looks on that branch instead, for a template that so
+far exists only on the onboarding branch:
+
+```bash
+scripts/onboard-secrets.sh Feedsystem/nfi --host cloud \
+  --cloud-project-id PROJECT --cloud-environment-id ENV --cloud-asset-cdn true \
+  --signing-key-ref 'op://Client/Cloud/signing key' --ref netlife/fleet-onboarding \
+  --db-host HOST --db-name NAME --db-user USER --db-password-ref 'op://Client/Cloud/db password' --apply
+```
+
+## After the merge
+
+`scripts/onboard-status.sh <owner>/<repo> [--slug S] [--scan]` reports what the merged onboarding PR
+produced. It only reads: it never starts a workflow and never writes. The slug comes from
+`.netlife/fleet.json` unless `--slug` is given. The snapshot read key is read from the shared 1Password
+item (see `scripts/fleet-lib.sh`) and reaches `aws` only through its environment.
+
+```
+ok snapshot run: success <time>                    the latest snapshot.yml run succeeded
+todo snapshot run: none yet                        no run exists, start one from the Actions tab
+todo snapshot run: <conclusion> <time> <url>       the latest run failed or is still going
+ok snapshot dump: snapshots/<slug>/latest.sql.gz, <n> hours old
+note snapshot dump: <n> hours old                  older than 36 hours, check the schedule
+todo snapshot dump: missing                        no dump in the bucket yet
+ok personal data: no matches                       --scan found nothing outside the allow-list
+todo personal data: <table> <n> e-mail, <m> phone  one line per table with matches
+```
+
+`--scan` streams the dump from the bucket through a pipe (`aws s3 cp ... - | gunzip | awk`), nothing is
+stored on disk, and it prints counts per table, never the values found. It counts e-mail addresses
+outside `example.com`, `example.test`, `netlife.no`, `netlife.com` and `feed.no`, and Norwegian phone
+numbers, in quoted SQL values only. A hit means `scripts/scrub.sql` needs a site-specific addition in
+`.netlife/scrub.sql`. Exit code 0 means nothing is missing, 1 that something is, 2 a usage error.
 
 ## Back-merge to develop
 
@@ -329,6 +398,9 @@ scripts/scrub.sql       anonymization applied to the throwaway copy, never to th
 scripts/onboard.sh      onboard a site or report its drift (dry run by default)
 scripts/onboard-files.sh  local file checks for onboard.sh
 scripts/onboard-secrets.sh  set a site's missing secrets and variables (dry run by default)
+scripts/onboard-status.sh  report snapshot run, dump age and a personal-data scan after the merge (read only)
+scripts/pii-scan.awk    counts e-mail addresses and phone numbers per table in a SQL dump on stdin
+scripts/fleet-lib.sh    sourced helpers: 1Password item defaults, op_get, organisation secret lookups
 scripts/manifest.sh     resolve .netlife/fleet.json with defaults into KEY=value lines
 fleet.schema.json       JSON Schema for .netlife/fleet.json
 .github/workflows/verify.yml     reusable verify workflow for site repos
@@ -340,5 +412,6 @@ examples/verify-cloud.yml            verify caller for Craft Cloud sites
 examples/snapshot-cloud-backup.yml   snapshot caller for Craft Cloud sites
 examples/backmerge.yml  caller for the back-merge
 examples/fleet.json     the nch manifest, as a full example
+.claude/skills/onboard-site/  the /onboard-site skill: SKILL.md plus conventions, hosts and first-preview notes
 tests/                  shell tests, run with bash tests/<name>.test.sh
 ```

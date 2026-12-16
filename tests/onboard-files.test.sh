@@ -11,6 +11,7 @@ callers() { # verify-example snapshot-example
   cp "$ROOT/examples/$1" "$T/work/.github/workflows/verify.yml"
   cp "$ROOT/examples/$2" "$T/work/.github/workflows/snapshot.yml"
   cp "$ROOT/examples/backmerge.yml" "$T/work/.github/workflows/backmerge.yml"
+  printf 'name: Craft preview\n' > "$T/work/.github/workflows/preview.yml"
 }
 ddev_mysql() { put .ddev/config.yaml $'name: nch\ndatabase:\n  type: mysql\n  version: "8.0"\n'; }
 nch_site() {
@@ -124,6 +125,38 @@ test_legacy_preview_removed() {
   run_in_work "$SCRIPT" "$T/work" --host forge --write
   assert_eq 0 "$CODE" "exit code"
   [ ! -e "$T/work/.craft-preview.json" ]; assert_eq 0 $? "file gone"
+}
+
+test_missing_preview_caller_is_todo() {
+  nch_site
+  rm "$T/work/.github/workflows/preview.yml"
+  run_in_work "$SCRIPT" "$T/work" --host forge
+  assert_eq 1 "$CODE" "exit code"
+  assert_eq 1 "$(grep -c '^todo preview caller: no .github/workflows/preview.yml; copy examples/client-repo/.github/workflows/preview.yml from netliferesearch/craft-preview$' "$T/out")" "todo line"
+  run_in_work "$SCRIPT" "$T/work" --host forge --write
+  assert_eq no "$([ -f "$T/work/.github/workflows/preview.yml" ] && echo yes || echo no)" "--write does not add it"
+}
+
+test_missing_preview_caller_without_preview_block_is_note() {
+  nch_site
+  rm "$T/work/.github/workflows/preview.yml"
+  put .netlife/fleet.json '{"$schema":"'"$SCHEMA_URL"'","slug":"nch"}'
+  run_in_work "$SCRIPT" "$T/work" --host forge
+  assert_eq 0 "$CODE" "exit code unaffected"
+  assert_eq 1 "$(grep -c '^note preview caller: no preview block in .netlife/fleet.json, previews not set up$' "$T/out")" "note line"
+}
+
+test_preview_caller_present_without_preview_block_is_ok() {
+  nch_site
+  put .netlife/fleet.json '{"$schema":"'"$SCHEMA_URL"'","slug":"nch"}'
+  run_in_work "$SCRIPT" "$T/work" --host forge
+  assert_eq 1 "$(grep -c '^ok preview caller: .github/workflows/preview.yml present$' "$T/out")" "ok line"
+}
+
+test_preview_caller_present_is_ok() {
+  nch_site
+  run_in_work "$SCRIPT" "$T/work" --host forge
+  assert_eq 1 "$(grep -c '^ok preview caller: .github/workflows/preview.yml present$' "$T/out")" "ok line"
 }
 
 test_caller_one_byte_off() {

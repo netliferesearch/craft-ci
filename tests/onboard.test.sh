@@ -67,6 +67,7 @@ compliant_gh() {
   answer "api repos/$R/actions/permissions/workflow" '{"default_workflow_permissions":"read","can_approve_pull_request_reviews":true}'
   answer "api -H Accept: application/vnd.github.raw repos/netliferesearch/renovate/contents/config.js" "repositories: ['$R'],"
   answer "pr list --repo $R --state open --json title,url,headRefName,isCrossRepository --limit 100" '[]'
+  answer "api repos/$R/labels/preview" '{"name":"preview"}'
   secrets SOURCE_DB_HOST SOURCE_DB_NAME SOURCE_DB_USER SOURCE_DB_PASSWORD SOURCE_SSH_HOST SOURCE_SSH_USER SOURCE_SSH_KEY RENOVATE_PUSH_TOKEN
   answer "variable list --repo $R --json name" '[]'
   org_secrets SNAPSHOT_WRITE_KEY SNAPSHOT_WRITE_SECRET SNAPSHOT_READ_KEY SNAPSHOT_READ_SECRET
@@ -80,6 +81,7 @@ noncompliant_gh() {
   forget "api repos/$R/vulnerability-alerts"
   answer "api repos/$R/actions/permissions/workflow" '{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}'
   answer "api -H Accept: application/vnd.github.raw repos/netliferesearch/renovate/contents/config.js" "repositories: [],"
+  forget "api repos/$R/labels/preview"
   secrets
   org_secrets
 }
@@ -343,6 +345,53 @@ test_renovate_missing_is_todo() {
   run_onboard "$R" --host forge
   assert_eq 1 "$(countx "todo renovate: add '$R' to repositories in netliferesearch/renovate config.js" "$T/out")" "todo line"
   assert_eq 1 "$CODE" "exit code"
+}
+
+test_renovate_open_pr_is_named() {
+  nch_site; compliant_gh
+  answer "api -H Accept: application/vnd.github.raw repos/netliferesearch/renovate/contents/config.js" "repositories: ['Feedsystem/other'],"
+  answer "pr list --repo netliferesearch/renovate --state open --search NCH in:title --json number,title,url,headRefName" \
+    '[{"number":7,"title":"Add Feedsystem/other","url":"https://x/7","headRefName":"add-other"},{"number":9,"title":"Add Feedsystem/NCH","url":"https://x/9","headRefName":"add-NCH"}]'
+  run_onboard "$R" --host forge
+  assert_eq 1 "$(countx "todo renovate: add '$R' to repositories in netliferesearch/renovate config.js; open PR https://x/9 (branch add-NCH) does this, merge it" "$T/out")" "todo names the PR"
+}
+
+test_renovate_pr_search_failure_is_tolerated() {
+  nch_site; compliant_gh
+  answer "api -H Accept: application/vnd.github.raw repos/netliferesearch/renovate/contents/config.js" "repositories: ['Feedsystem/other'],"
+  fail "pr list --repo netliferesearch/renovate --state open --search NCH in:title --json number,title,url,headRefName" "gh: HTTP 403"
+  run_onboard "$R" --host forge
+  assert_eq 1 "$(countx "todo renovate: add '$R' to repositories in netliferesearch/renovate config.js" "$T/out")" "plain todo"
+}
+
+# A manifest with a preview block: the site uses previews, so caller and label are required.
+with_previews() {
+  put .netlife/fleet.json '{"$schema":"'"$SCHEMA_URL"'","slug":"nch","preview":{}}'
+  put .github/workflows/preview.yml 'name: Craft preview'
+  ( cd "$T/work" && git add -A && git commit -q -m previews && git push -q origin main )
+}
+
+test_preview_label() {
+  nch_site; with_previews; compliant_gh
+  run_onboard "$R" --host forge
+  assert_eq 1 "$(countx "ok preview label: present" "$T/out")" "ok when present"
+  forget "api repos/$R/labels/preview"
+  run_onboard "$R" --host forge --apply
+  assert_eq 1 "$(countx "todo preview label: no label named preview; create it before the first preview" "$T/out")" "todo when missing"
+  assert_eq 1 "$CODE" "exit code"
+  assert_eq 0 "$(log_has 'label create')" "never created"
+  fail "api repos/$R/labels/preview" "gh: HTTP 500"
+  run_onboard "$R" --host forge
+  assert_eq 1 "$(count '^todo preview label: cannot read' "$T/out")" "todo when unreadable"
+}
+
+test_preview_label_without_preview_block_is_note() {
+  nch_site; compliant_gh
+  forget "api repos/$R/labels/preview"
+  run_onboard "$R" --host forge
+  assert_eq 1 "$(countx "note preview label: no preview block in .netlife/fleet.json, previews not set up" "$T/out")" "note line"
+  assert_eq 1 "$(countx "note preview caller: no preview block in .netlife/fleet.json, previews not set up" "$T/out")" "caller note passed through"
+  assert_eq 0 "$CODE" "exit code unaffected"
 }
 
 test_unreadable_protection_is_todo_not_applied() {

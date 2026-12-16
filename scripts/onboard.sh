@@ -11,6 +11,8 @@
 set -euo pipefail
 
 FILES_SH="$(cd "$(dirname "$0")" && pwd)/onboard-files.sh"
+# shellcheck source=fleet-lib.sh
+. "$(dirname "$0")/fleet-lib.sh"
 TOPIC=netlife-fleet
 CONTEXT="verify / verify"
 BRANCH=netlife/fleet-onboarding
@@ -166,7 +168,25 @@ if [ "$rc" -ne 0 ]; then
 elif grep -qiF "'$repo'" <<<"$GH_OUT"; then
   report ok renovate "listed in netliferesearch/renovate config.js"
 else
-  report todo renovate "add '$repo' to repositories in netliferesearch/renovate config.js"
+  # An open PR on the runner repo that adds this repo (read only; a failed search just names none).
+  rpr=""
+  if gh_read pr list --repo netliferesearch/renovate --state open --search "${repo#*/} in:title" --json number,title,url,headRefName; then
+    rpr="$(jq -r --arg r "$repo" '[.[] | select(.title | ascii_downcase | contains($r | ascii_downcase))][0] // empty | "\(.url) (branch \(.headRefName))"' <<<"$GH_OUT" 2>/dev/null || true)"
+  fi
+  report todo renovate "add '$repo' to repositories in netliferesearch/renovate config.js${rpr:+; open PR $rpr does this, merge it}"
+fi
+
+# The preview label: craft-preview builds a preview for PRs carrying it. Read only; a person creates it.
+# Required only when the manifest has a preview block; a site without one has no previews.
+rc=0; gh_read api "repos/$repo/labels/preview" || rc=$?
+if [ "$rc" -eq 0 ]; then
+  report ok "preview label" "present"
+elif ! jq -e 'has("preview")' "$checkout/.netlife/fleet.json" >/dev/null 2>&1; then
+  report note "preview label" "no preview block in .netlife/fleet.json, previews not set up"
+elif [ "$rc" -eq 4 ]; then
+  report todo "preview label" "no label named preview; create it before the first preview"
+else
+  report todo "preview label" "cannot read: $GH_ERR"
 fi
 
 # Files and PR
@@ -270,18 +290,13 @@ repo_vars="$GH_OUT" err_v="$GH_ERR"
 if [ "$rc_s" -ne 0 ] || [ "$rc_v" -ne 0 ]; then
   report todo secrets "cannot list repo secret and variable names: $err_s $err_v"
 else
-  org_secrets_ok=1; org_vars_ok=1
-  gh_read api "repos/$repo/actions/organization-secrets?per_page=100" || org_secrets_ok=0
-  org_secrets="$GH_OUT"
-  gh_read api "repos/$repo/actions/organization-variables?per_page=100" || org_vars_ok=0
-  org_vars="$GH_OUT"
+  fleet_org_load "$repo"
   # "repo", "org" or "" for a secret (kind=secret) or variable (kind=variable) name.
   where() { # kind name
-    local list ok org
-    if [ "$1" = secret ]; then list="$repo_secrets" org="$org_secrets" ok="$org_secrets_ok"
-    else list="$repo_vars" org="$org_vars" ok="$org_vars_ok"; fi
+    local list
+    if [ "$1" = secret ]; then list="$repo_secrets"; else list="$repo_vars"; fi
     if jq -e --arg n "$2" 'any(.[]; .name == $n)' <<<"$list" >/dev/null; then echo repo
-    elif [ "$ok" = 1 ] && jq -e --arg n "$2" 'any((.secrets // .variables // [])[]; .name == $n)' <<<"$org" >/dev/null; then echo org
+    elif fleet_org_has "$1" "$2"; then echo org
     fi
   }
 
@@ -296,7 +311,7 @@ else
   fi
   if [ "$host" != cloud ]; then required="$required SOURCE_SSH_HOST SOURCE_SSH_USER SOURCE_SSH_KEY"; fi
 
-  if [ -n "$(where variable RENOVATE_APP_CLIENT_ID)" ] && [ -n "$(where secret RENOVATE_APP_PRIVATE_KEY)" ]; then
+  if fleet_app_visible; then
     report note "app config" "RENOVATE_APP_CLIENT_ID and RENOVATE_APP_PRIVATE_KEY visible, RENOVATE_PUSH_TOKEN not required"
   else
     report note "app config" "RENOVATE_APP_CLIENT_ID variable and RENOVATE_APP_PRIVATE_KEY secret not both visible, RENOVATE_PUSH_TOKEN required"
