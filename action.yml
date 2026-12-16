@@ -130,8 +130,9 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        ddev craft migrate/all --interactive=0
-        ddev craft project-config/apply --interactive=0
+        # craft up: Craft and plugin migrations, then project-config/apply, then content migrations.
+        # Same order as Craft Cloud deploys; a content migration can rely on schema from project config.
+        ddev craft up --interactive=0
         ddev craft clear-caches/all
 
     - name: Commit project config to the PR branch

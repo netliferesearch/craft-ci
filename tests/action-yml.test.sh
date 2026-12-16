@@ -20,6 +20,10 @@ test_action_yml_structure() {
     step = a["runs"]["steps"].find { |s| s["id"] == "project-config" }
     abort "no project-config step" unless step
     abort "project-config step must be gated on the input and pull_request" unless step["if"].include?("commit-project-config == '"'"'true'"'"'") && step["if"].include?("pull_request")
+    mig = a["runs"]["steps"].find { |s| s["name"] == "Migrate and apply project config" }
+    abort "no migrate step" unless mig
+    abort "migrate step must run craft up, the order Craft and Cloud deploy with" unless mig["run"].include?("ddev craft up --interactive=0")
+    abort "migrate step must not run migrate/all before project-config/apply" if mig["run"].include?("migrate/all")
     puts "ok"
   ' 2>&1)"
   assert_eq ok "$out" "action.yml structure"

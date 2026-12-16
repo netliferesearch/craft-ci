@@ -17,7 +17,7 @@ this repo (`verify.yml`, `snapshot.yml`, `backmerge.yml`) at `@v1`, plus a manif
 2. `.env` from `.env.example.dev` or `.env.example`, plus DDEV's database variables. devMode is off and `CRAFT_ENVIRONMENT` is `staging` (input `environment`), so Twig and site configs behave as on the live site and nothing tries a Vite dev server; errors are read from `storage/logs`. Admin changes are allowed, because Craft and plugin update migrations write to project config and fail in read-only mode; the resulting YAML is what step 6 commits
 3. `composer install`, and `npm ci && npm run build` when `package.json` has a `build` script
 4. Snapshot import from the bucket when `snapshot-key` is set, otherwise a fresh install from project config. Through the reusable workflow, a manifest with `snapshot.source` set to `none` gives no key, so verify does a fresh install
-5. `craft migrate/all`, `craft project-config/apply`, `craft clear-caches/all`
+5. `craft up` (Craft and plugin migrations, then `project-config/apply`, then the site's content migrations, the order Craft Cloud deploys use), then `craft clear-caches/all`. A Forge deploy script should run `php craft up` too, so verify rehearses what production runs
 6. If `commit-project-config` is on and the migrations changed `config/project`, commit that change back to the PR branch with `push-token`, so a dependency update PR carries the project config it produced. Verify runs again on that commit
 7. Crawl: every URL in `sitemap.xml` (capped by `crawl-limit`), fail on any non-2xx/3xx, then fail on new `[error]` lines in Craft's log
 
@@ -191,7 +191,7 @@ workflow applies it to the throwaway copy right after the shared scrub, when the
 list of tables to empty, the `scrub-truncate` input is enough.
 
 Production is the source on purpose. Verify is a rehearsal of the deploy: a PR is cut from `main`
-and, when it merges, its migrations and `project-config/apply` run against the production database.
+and, when it merges, `craft up` runs its migrations and project config against the production database.
 Only a copy of production makes verify exercise that same path. A staging database can be ahead of
 `main` (schema newer than the code, Craft refuses to boot) or behind it (verify is green on a path
 production never takes). Use staging only for a site that has no production yet. What protects
