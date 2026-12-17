@@ -29,8 +29,9 @@ Update PRs automerge only when it is green, and a red verify blocks every merge 
 ## The nightly snapshot
 
 Each night the snapshot workflow opens an SSH tunnel to the production server, dumps the database
-with a read-only MySQL user (it can only `SELECT`, so the job cannot change production), restores the
-dump into a throwaway MySQL, scrubs it with `scripts/scrub.sql` and then the site's
+with a read-only database user (it can only `SELECT`, so the job cannot change production), restores the
+dump into a throwaway database of the same engine (MySQL 8.0, or what the manifest's `database` block
+names, such as MariaDB 11.4), scrubs it with `scripts/scrub.sql` and then the site's
 `.netlife/scrub.sql`, and uploads it to the snapshot bucket. Craft Cloud sites connect to the database
 directly instead of through a tunnel. verify and previews start from that upload.
 

@@ -56,7 +56,7 @@ Use these definitions the first time each term appears:
 - **verify**: the required check `verify / verify`. It boots the site in DDEV on a scrubbed copy of
   production, runs migrations and project config, and crawls pages. Update PRs merge only when it
   is green.
-- **Snapshot**: a nightly job that dumps production through an SSH tunnel with a read-only MySQL
+- **Snapshot**: a nightly job that dumps production through an SSH tunnel with a read-only database
   user, scrubs the copy and uploads it to the snapshot bucket. verify and previews start from it.
 - **Scrub**: SQL that removes personal data from the copy before upload: the shared
   `scripts/scrub.sql`, then the site's own `.netlife/scrub.sql`.
@@ -91,7 +91,7 @@ earliest stage that has one:
 
 | Open line | Stage |
 | --- | --- |
-| `diff` or `todo` on `topic`, `auto-merge`, `protection`, `dependabot alerts` or `actions create PRs`; `diff` on `manifest`, `files`, a `caller` or `legacy preview config`; `todo` on `php requirement`, `ddev database`, `scrub` or `preview caller` | 4 |
+| `diff` or `todo` on `topic`, `auto-merge`, `protection`, `dependabot alerts` or `actions create PRs`; `diff` on `manifest`, `files`, a `caller` or `legacy preview config`; `todo` on `php requirement`, `ddev database`, `preview database`, `scrub` or `preview caller` | 4 |
 | `todo files` (the repo's file state could not be read) | 1 |
 | `todo secret ...` from either script, `todo renovate token`, `todo database`, `todo variable FORGE_ORG` or `todo variable FORGE_PREVIEW_SERVER_ID` | 5 |
 | `todo secrets` (the repo's secrets could not be listed: check the developer's permissions), `note 1password` (the shared item cannot be read) | 1 |
@@ -229,9 +229,14 @@ accept:
   `config.platform.php`; see [conventions.md](conventions.md). Propose the exact line the script
   suggests. Changing `require` changes the lock file's content hash, so ask the developer to run
   `composer update --lock` in the clone, and commit both files.
-- DDEV database (`ddev database` line). verify runs the site in DDEV with MySQL 8.0, so
-  `.ddev/config.yaml` needs `type: mysql` and `version: "8.0"` under `database`. If this changes the
-  database type or version, everyone needs a fresh local import after it lands; say so.
+- DDEV database (`ddev database` line). The snapshot and verify run production's database engine,
+  which the manifest names in its `database` block; without one it is MySQL 8.0. Ask the developer
+  which engine and version production runs. For MariaDB, add
+  `"database": {"type": "mariadb", "version": "<major.minor>"}` to the manifest (like the `preview`
+  block, after the first `--apply` on a new onboarding, then `--apply` again). `.ddev/config.yaml`
+  then needs the same `type` and `version` under `database`; the line's `todo` names them. If this
+  changes the database type or version, everyone needs a fresh local import after it lands; say so.
+  A MariaDB site has no previews (`preview database` line), since the preview server runs MySQL.
 - Site scrub (`scrub` line). Draft `.netlife/scrub.sql`; see "Drafting the scrub" below.
 - Previews (`preview caller` line, and `preview label` from the drift check). A site has previews
   when `.netlife/fleet.json` has a `preview` block; without one both lines are `note` lines. Ask the
