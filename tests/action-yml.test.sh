@@ -24,6 +24,15 @@ test_action_yml_structure() {
     abort "no migrate step" unless mig
     abort "migrate step must run craft up, the order Craft and Cloud deploy with" unless mig["run"].include?("ddev craft up --interactive=0")
     abort "migrate step must not run migrate/all before project-config/apply" if mig["run"].include?("migrate/all")
+    # install/craft overwrites the primary site (name, URL, language) with the installer values and writes
+    # that to the YAML; restore the project config of the PR and force it into the database before craft up,
+    # so the commit step never sends the installer values (site name "CI") back to the PR.
+    fresh = a["runs"]["steps"].find { |s| s["name"] == "Fresh install" }
+    abort "no fresh install step" unless fresh
+    r = fresh["run"]
+    i_install = r.index("install/craft"); i_restore = r.index("git checkout -- config/project"); i_apply = r.index("project-config/apply --force")
+    abort "fresh install must restore config/project from git after install/craft" unless i_install && i_restore && i_restore > i_install
+    abort "fresh install must force-apply the restored project config after restoring it" unless i_apply && i_apply > i_restore
     puts "ok"
   ' 2>&1)"
   assert_eq ok "$out" "action.yml structure"
