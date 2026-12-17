@@ -125,6 +125,14 @@ runs:
         ddev craft install/craft --interactive=0 \
           --username=ci --email=ci@example.test --password="$(openssl rand -hex 12)" \
           --site-name=CI --site-url="$url" --language=nb-NO
+        # With project config present, install/craft overwrites the primary site with the installer values
+        # (name CI, URL, language) and writes them to config/project. Put back the project config of the
+        # checkout and force it into the database, so the site is the one in the PR and the commit step
+        # below only sees changes that migrations make.
+        if git ls-files --error-unmatch config/project > /dev/null 2>&1; then
+          git checkout -- config/project
+          ddev craft project-config/apply --force --interactive=0
+        fi
 
     - name: Migrate and apply project config
       shell: bash
