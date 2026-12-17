@@ -134,3 +134,9 @@ Update PRs merge into `main`, so production has to deploy from `main`. Where the
 
 For any host, a deploy workflow in the repo that triggers on `develop` for production means updates
 merged to `main` never reach production. That needs fixing before the onboarding counts as done.
+
+The deploy should also run `php craft up` (on Forge, in the deploy script; on Servebolt, in whatever
+deploys the site) in place of separate `migrate/all` and `project-config/apply` lines. verify runs
+`craft up`, which applies project config before the site's content migrations, and Craft Cloud does
+the same. A deploy that migrates first can fail on a migration verify passed. Ask the developer to
+check the script and change it if needed; the change is theirs to make.
