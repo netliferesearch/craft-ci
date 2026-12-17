@@ -45,13 +45,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
-        ports: ["3307:3306"]
-        options: --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-retries 20
     steps:
       - uses: actions/checkout@v4
 
@@ -91,10 +84,43 @@ jobs:
               ;;
           esac
 
+      # The scratch database runs the production engine from the manifest (mysql:8.0 unless the site says
+      # otherwise). It is started here rather than as a service, because services cannot read step outputs.
+      # Host network: snapshot.sh runs its clients inside this container, and they reach the SSH tunnel on
+      # the runner's 127.0.0.1 as well as the scratch server on port 3307.
+      - name: Start scratch database
+        if: steps.source.outputs.run == 'true'
+        shell: bash
+        env:
+          DATABASE_TYPE: ${{ steps.manifest.outputs.DATABASE_TYPE }}
+          DATABASE_VERSION: ${{ steps.manifest.outputs.DATABASE_VERSION }}
+        run: |
+          set -euo pipefail
+          case "$DATABASE_TYPE" in
+            mysql) empty_root=MYSQL_ALLOW_EMPTY_PASSWORD=yes; client=mysql ;;
+            mariadb) empty_root=MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1; client=mariadb ;;
+            *) echo "::error::unknown database type '$DATABASE_TYPE'"; exit 1 ;;
+          esac
+          image="$DATABASE_TYPE:$DATABASE_VERSION"
+          docker run -d --name craft-ci-scratch --network host -e "$empty_root" "$image" --port=3307 > /dev/null
+          # A real query over TCP: the entrypoint's temporary server answers ping before the final one is up.
+          for _ in $(seq 1 90); do
+            if docker exec craft-ci-scratch "$client" --protocol=TCP -h127.0.0.1 -P3307 -uroot -e 'SELECT 1' > /dev/null 2>&1; then
+              echo "scratch database $image ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs craft-ci-scratch 2>&1 | tail -n 50
+          echo "::error::scratch database $image did not become ready"
+          exit 1
+
       - name: Snapshot
         if: steps.source.outputs.run == 'true'
         shell: bash
         env:
+          DATABASE_TYPE: ${{ steps.manifest.outputs.DATABASE_TYPE }}
+          SCRATCH_CONTAINER: craft-ci-scratch
           SLUG: ${{ steps.manifest.outputs.SLUG }}
           DB_HOST: ${{ secrets.SOURCE_DB_HOST }}
           DB_NAME: ${{ secrets.SOURCE_DB_NAME }}
