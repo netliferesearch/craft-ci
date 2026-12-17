@@ -38,6 +38,10 @@ This path is untested until the first Servebolt site is onboarded (ClickUp NLF-2
 the developer to write down every place where Servebolt differs from what follows, so it can be
 corrected here.
 
+Database engine, for stage 4: Servebolt often runs MariaDB (its own build of 11.4) rather than MySQL.
+Ask which engine and version production runs; for MariaDB the manifest gets a `database` block and the
+site has no previews (see the `ddev database` bullet in stage 4 of SKILL.md).
+
 Facts for stage 5, from the Servebolt admin panel for the production environment:
 
 - `--ssh-host`: the environment's SSH host name, in its SSH/SFTP settings.

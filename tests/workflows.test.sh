@@ -72,8 +72,30 @@ test_snapshot_job_id() {
   assert_eq snapshot "$(yq_ruby 'puts doc["jobs"].keys.first' .github/workflows/snapshot.yml 2>&1)" "first job id"
 }
 
-test_snapshot_has_service() {
-  assert_eq mysql:8.0 "$(yq_ruby 'puts doc["jobs"]["snapshot"]["services"]["mysql"]["image"]' .github/workflows/snapshot.yml 2>&1)" "mysql service image"
+snap_step() { # step-name ruby-expression-on-s → printed
+  yq_ruby 's = doc["jobs"]["snapshot"]["steps"].find { |x| x["name"] == "'"$1"'" }; '"$2" .github/workflows/snapshot.yml 2>&1
+}
+
+test_snapshot_has_no_service() {
+  assert_eq false "$(yq_ruby 'puts doc["jobs"]["snapshot"].key?("services")' .github/workflows/snapshot.yml 2>&1)" "no services block"
+}
+
+test_snapshot_starts_scratch() {
+  assert_eq "Resolve manifest|Check snapshot source|Start scratch database|Snapshot" \
+    "$(yq_ruby 'puts doc["jobs"]["snapshot"]["steps"].map { |x| x["name"] }.compact.join("|")' .github/workflows/snapshot.yml 2>&1)" "step order"
+  assert_eq "steps.source.outputs.run == 'true'" "$(snap_step 'Start scratch database' 'puts s["if"]')" "runs only with a source"
+  assert_eq '${{ steps.manifest.outputs.DATABASE_TYPE }}|${{ steps.manifest.outputs.DATABASE_VERSION }}' \
+    "$(snap_step 'Start scratch database' 'puts [s["env"]["DATABASE_TYPE"], s["env"]["DATABASE_VERSION"]].join("|")')" "engine from the manifest"
+  local run; run="$(snap_step 'Start scratch database' 'puts s["run"]')"
+  local frag; for frag in '--network host' '--port=3307' '"$DATABASE_TYPE:$DATABASE_VERSION"' 'MARIADB_ALLOW_EMPTY_ROOT_PASSWORD' 'MYSQL_ALLOW_EMPTY_PASSWORD' 'docker logs'; do
+    case "$run" in *"$frag"*) ;; *) assert_eq "contains $frag" "missing" "start step run" ;; esac
+  done
+}
+
+test_snapshot_passes_engine() {
+  assert_eq '${{ steps.manifest.outputs.DATABASE_TYPE }}|craft-ci-scratch' \
+    "$(snap_step Snapshot 'puts [s["env"]["DATABASE_TYPE"], s["env"]["SCRATCH_CONTAINER"]].join("|")')" "snapshot env"
+  case "$(snap_step 'Start scratch database' 'puts s["run"]')" in *'--name craft-ci-scratch'*) ;; *) assert_eq "named craft-ci-scratch" "missing" "container name" ;; esac
 }
 
 test_backmerge_defaults_empty() {

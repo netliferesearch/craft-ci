@@ -74,6 +74,50 @@ test_mariadb_is_todo() {
   cmp -s "$T/before.yaml" "$T/work/.ddev/config.yaml"; assert_eq 0 $? "ddev config unchanged"
 }
 
+mariadb_site() { # extra-manifest-json (merged in) ddev-version-line
+  local extra="${1:-}"; [ -n "$extra" ] || extra='{}'
+  nch_site
+  put .netlife/fleet.json "$(jq -c --argjson extra "$extra" '. + {"database":{"type":"mariadb","version":"11.4"}} | del(.preview) + $extra' "$T/work/.netlife/fleet.json")"
+  put .ddev/config.yaml "$(printf 'name: nch\ndatabase:\n  type: mariadb\n  %s\n' "${2:-version: \"11.4\"}")"
+}
+
+test_mariadb_manifest_matching_ddev_is_ok() {
+  mariadb_site
+  run_in_work "$SCRIPT" "$T/work" --host servebolt
+  assert_eq 1 "$(grep -c '^ok ddev database: mariadb 11.4$' "$T/out")" "ok ddev database"
+  assert_eq 0 "$(grep -c 'preview database' "$T/out")" "no preview database line"
+}
+
+test_mariadb_manifest_unquoted_version() {
+  mariadb_site '{}' 'version: 11.4'
+  run_in_work "$SCRIPT" "$T/work" --host servebolt
+  assert_eq 1 "$(grep -c '^ok ddev database: mariadb 11.4$' "$T/out")" "ok ddev database"
+}
+
+test_mariadb_manifest_mysql_ddev_is_todo() {
+  mariadb_site
+  ddev_mysql
+  run_in_work "$SCRIPT" "$T/work" --host servebolt
+  assert_eq 1 "$CODE" "exit code"
+  assert_eq 1 "$(grep -c '^todo ddev database: .*expected type: mariadb and version: "11.4"' "$T/out")" "todo names the manifest's engine"
+}
+
+test_mariadb_with_preview_block_is_todo() {
+  mariadb_site '{"preview":{}}'
+  run_in_work "$SCRIPT" "$T/work" --host servebolt
+  assert_eq 1 "$CODE" "exit code"
+  assert_eq 1 "$(grep -c '^todo preview database: previews run on the MySQL preview server' "$T/out")" "todo preview database"
+}
+
+test_invalid_manifest_falls_back_to_mysql() {
+  nch_site
+  put .netlife/fleet.json '{"database":{"type":"postgres"}}'
+  run_in_work "$SCRIPT" "$T/work" --host forge
+  assert_eq 1 "$CODE" "exit code"
+  assert_eq 1 "$(grep -c '^diff manifest' "$T/out")" "diff manifest"
+  assert_eq 1 "$(grep -c '^ok ddev database: mysql 8.0$' "$T/out")" "ddev database checked against mysql 8.0"
+}
+
 test_missing_scrub_is_todo() {
   nch_site; rm "$T/work/.netlife/scrub.sql"
   run_in_work "$SCRIPT" "$T/work" --host forge

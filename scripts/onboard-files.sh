@@ -121,9 +121,15 @@ check_caller verify "$verify_example"
 check_caller snapshot "$snapshot_example"
 check_caller backmerge backmerge.yml
 
-# ddev database must be MySQL 8.0 (todo, never written)
+# ddev database must match production's engine from the manifest's database block, default MySQL 8.0
+# (todo, never written). An unreadable manifest falls back to the default; the manifest line reports it.
+want_type=mysql want_version=8.0
+if [ -f "$mpath" ] && resolved="$(MANIFEST_NO_REMOTE=1 bash "$MANIFEST_SH" "$mpath" 2>/dev/null)"; then
+  want_type="$(printf '%s\n' "$resolved" | sed -n 's/^DATABASE_TYPE=//p')"
+  want_version="$(printf '%s\n' "$resolved" | sed -n 's/^DATABASE_VERSION=//p')"
+fi
 if [ ! -f .ddev/config.yaml ]; then
-  report todo "ddev database" "no .ddev/config.yaml; set up ddev with database type mysql, version 8.0"
+  report todo "ddev database" "no .ddev/config.yaml; set up ddev with database type $want_type, version $want_version"
 else
   db="$(awk '
     /^database:/ { in_db = 1; next }
@@ -131,11 +137,16 @@ else
     in_db && /^[ \t]+type:/ { t = $2; gsub(/["\047]/, "", t) }
     in_db && /^[ \t]+version:/ { v = $2; gsub(/["\047]/, "", v) }
     END { print t " " v }' .ddev/config.yaml)"
-  if [ "$db" = "mysql 8.0" ]; then
-    report ok "ddev database" "mysql 8.0"
+  if [ "$db" = "$want_type $want_version" ]; then
+    report ok "ddev database" "$db"
   else
-    report todo "ddev database" "database is '${db# }', expected type: mysql and version: \"8.0\" in .ddev/config.yaml"
+    report todo "ddev database" "database is '${db# }', expected type: $want_type and version: \"$want_version\" in .ddev/config.yaml (from $mpath)"
   fi
+fi
+
+# Previews are built on the MySQL preview server, so a MariaDB site cannot have them.
+if [ "$want_type" = mariadb ] && jq -e 'has("preview")' "$mpath" >/dev/null 2>&1; then
+  report todo "preview database" "previews run on the MySQL preview server; remove the preview block or provision a MariaDB preview server"
 fi
 
 # composer.json must name the PHP version in require (todo, never written). Renovate reads the site's

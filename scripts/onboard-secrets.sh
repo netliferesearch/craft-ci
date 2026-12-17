@@ -93,12 +93,12 @@ what() {
     PREVIEW_SECRET) echo "Seed that each preview's database password, security key and admin password are derived from. Unique per repo, stored nowhere else." ;;
     FORGE_ORG) echo "Slug of the Forge organization that owns the preview server." ;;
     FORGE_PREVIEW_SERVER_ID) echo "ID of the Forge server that previews are built on." ;;
-    SOURCE_DB_HOST) echo "Where MySQL listens, seen from the production server. 127.0.0.1 when the database is on that server." ;;
+    SOURCE_DB_HOST) echo "Where the database server listens, seen from the production server. 127.0.0.1 when the database is on that server." ;;
     SOURCE_DB_NAME) echo "The production database that the nightly snapshot dumps." ;;
-    SOURCE_DB_USER) echo "Read-only MySQL user the dump logs in as. One per site, since sites often share a database server." ;;
+    SOURCE_DB_USER) echo "Read-only database user the dump logs in as. One per site, since sites often share a database server." ;;
     RENOVATE_PUSH_TOKEN) echo "Token the Renovate runner pushes branches with on this repo. Only needed when the Renovate GitHub App is not installed for the repo." ;;
     SOURCE_DB_PASSWORD) echo "Password of that read-only user. Generated here; you give the same one to the server." ;;
-    SOURCE_SSH_HOST) echo "Address of the production server. The snapshot job opens an SSH tunnel to it to reach MySQL." ;;
+    SOURCE_SSH_HOST) echo "Address of the production server. The snapshot job opens an SSH tunnel to it to reach the database." ;;
     SOURCE_SSH_USER) echo "Server login for the tunnel. It needs no sudo and no database rights, so an isolated site user is the best choice." ;;
     SOURCE_SSH_KEY) echo "Private key for that login. Generated here; the public half goes on the server." ;;
   esac
@@ -285,7 +285,7 @@ if [ "$host" = cloud ]; then
 fi
 
 # Snapshot source: database user and SSH tunnel on the production server
-section "Snapshot source: how the nightly job reads the production database (an SSH tunnel to the server, then a read-only MySQL user)"
+section "Snapshot source: how the nightly job reads the production database (an SSH tunnel to the server, then a read-only database user)"
 missing_db="" missing_ssh=""
 for name in $DB_SECRETS $SSH_SECRETS; do
   if has "$have_secrets" "$name"; then say ok "secret $name" "already set"
