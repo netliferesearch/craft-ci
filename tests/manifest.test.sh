@@ -24,6 +24,8 @@ assert_defaults() {
   assert_eq "" "$(val VERIFY_IGNORE_LOG_PATTERN)" VERIFY_IGNORE_LOG_PATTERN
   assert_eq staging "$(val VERIFY_ENVIRONMENT)" VERIFY_ENVIRONMENT
   assert_eq main "$(val BRANCH_MAIN)" BRANCH_MAIN
+  assert_eq mysql "$(val DATABASE_TYPE)" DATABASE_TYPE
+  assert_eq 8.0 "$(val DATABASE_VERSION)" DATABASE_VERSION
 }
 
 test_no_file() { resolve ""; no_develop; run_in_work "$SCRIPT"; assert_defaults; }
@@ -99,6 +101,34 @@ test_develop_named() {
   assert_eq 0 "$CODE" "exit code"
   assert_eq staging "$(val BRANCH_DEVELOP)" BRANCH_DEVELOP
 }
+
+assert_database() { # type version
+  assert_eq 0 "$CODE" "exit code"
+  assert_eq "$1" "$(val DATABASE_TYPE)" DATABASE_TYPE
+  assert_eq "$2" "$(val DATABASE_VERSION)" DATABASE_VERSION
+}
+
+assert_rejected() { # stderr-fragment
+  assert_eq 2 "$CODE" "exit code"
+  grep -qF "$1" "$T/out"; assert_eq 0 $? "stderr says '$1'"
+}
+
+test_database_mariadb() { resolve '{"database":{"type":"mariadb","version":"11.4"}}'; assert_database mariadb 11.4; }
+
+test_database_empty_block() { resolve '{"database":{}}'; assert_database mysql 8.0; }
+
+test_database_mysql_version_only() { resolve '{"database":{"version":"8.4"}}'; assert_database mysql 8.4; }
+
+test_database_mariadb_needs_version() { resolve '{"database":{"type":"mariadb"}}'; assert_rejected "database.version is required"; }
+
+test_database_bad_type() { resolve '{"database":{"type":"postgres","version":"16"}}'; assert_rejected "database.type must be one of: mysql, mariadb"; }
+
+test_database_bad_version() {
+  resolve '{"database":{"type":"mariadb","version":"11"}}'; assert_rejected "database.version must match"
+  resolve '{"database":{"type":"mariadb","version":11.4}}'; assert_rejected "database.version must match"
+}
+
+test_database_unknown_key() { resolve '{"database":{"engine":"mariadb"}}'; assert_rejected 'unknown key "database.engine"'; }
 
 test_fixture_cases() {
   local fixture="$ROOT/tests/fixtures/manifest-cases.json" n i name repo manifest

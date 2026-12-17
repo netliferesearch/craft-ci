@@ -71,6 +71,24 @@
         }
       }
     },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The production database engine. The nightly snapshot dumps and scrubs with it, and .ddev/config.yaml must match it. Absent: MySQL 8.0.",
+      "properties": {
+        "type": {
+          "enum": ["mysql", "mariadb"],
+          "default": "mysql",
+          "description": "Engine production runs."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+$",
+          "default": "8.0",
+          "description": "Major.minor version production runs, used as the scratch image tag (mariadb:11.4). Required when type is not mysql."
+        }
+      }
+    },
     "preview": {
       "type": "object",
       "additionalProperties": false,

@@ -2,7 +2,8 @@
 # Resolve .netlife/fleet.json (defaults applied) into KEY=value lines for workflows to source.
 # Usage: manifest.sh [path]   (inside the site checkout, with origin set and GITHUB_REPOSITORY in the env)
 # Prints: SLUG SNAPSHOT_SOURCE SNAPSHOT_KEY VERIFY_CRAWL_LIMIT VERIFY_IGNORE_LOG_PATTERN
-#         VERIFY_ENVIRONMENT BRANCH_MAIN BRANCH_DEVELOP
+#         VERIFY_ENVIRONMENT BRANCH_MAIN BRANCH_DEVELOP DATABASE_TYPE DATABASE_VERSION
+#         (DATABASE_* name production's engine; default mysql 8.0)
 # Exit 0: resolved. Exit 2: the manifest or the derived slug is invalid (reasons on stderr).
 # Exit 3: jq is missing. Exit 4: the git ls-remote probe for develop failed (not just "no such branch").
 # Env: MANIFEST_NO_REMOTE=1 skips the `git ls-remote` probe for a develop branch.
@@ -35,8 +36,9 @@ errors="$(printf '%s' "$manifest" | jq -r '
       (if (.[$name] | type) != "object" then "\($name) must be an object"
        else unknown(.[$name]; $allowed; $name + ".") end)
     else empty end;
-  unknown(.; ["$schema","slug","snapshot","verify","branches","preview"]; ""),
+  unknown(.; ["$schema","slug","snapshot","verify","branches","preview","database"]; ""),
   block("snapshot"; ["source","key"]),
+  block("database"; ["type","version"]),
   block("verify"; ["crawlLimit","ignoreLogPattern","environment"]),
   block("branches"; ["main","develop"]),
   (if has("preview") and (.preview | type) != "object" then "preview must be an object" else empty end),
@@ -63,7 +65,15 @@ errors="$(printf '%s' "$manifest" | jq -r '
      then "branches.main must be a non-empty string" else empty end),
   (if (.branches | type) == "object" and (.branches | has("develop"))
       and (.branches.develop != null) and ((.branches.develop | type) != "string" or (.branches.develop | length) == 0)
-     then "branches.develop must be a non-empty string or null" else empty end)
+     then "branches.develop must be a non-empty string or null" else empty end),
+  (if (.database | type) == "object" and (.database | has("type"))
+      and ((.database.type | type) != "string" or (.database.type as $t | ["mysql","mariadb"] | index($t) == null))
+     then "database.type must be one of: mysql, mariadb" else empty end),
+  (if (.database | type) == "object" and (.database | has("version"))
+      and ((.database.version | type) != "string" or (.database.version | test("^[0-9]+\\.[0-9]+$") | not))
+     then "database.version must match ^[0-9]+\\.[0-9]+$ (a quoted major.minor such as \"11.4\")" else empty end),
+  (if (.database | type) == "object" and ((.database.type // "mysql") != "mysql") and (.database | has("version") | not)
+     then "database.version is required when database.type is not mysql" else empty end)
 ')"
 
 if [ -n "$errors" ]; then
@@ -92,6 +102,8 @@ crawl="$(get '.verify.crawlLimit // 40')"
 ignore="$(get '.verify.ignoreLogPattern // ""')"
 environment="$(get '.verify.environment // "staging"')"
 main="$(get '.branches.main // "main"')"
+db_type="$(get '.database.type // "mysql"')"
+db_version="$(get '.database.version // "8.0"')"
 
 # develop: explicit string wins, explicit null means none, absent means probe origin
 if [ "$(get '(.branches // {}) | has("develop")')" = true ]; then
@@ -111,5 +123,5 @@ else
   esac
 fi
 
-printf 'SLUG=%s\nSNAPSHOT_SOURCE=%s\nSNAPSHOT_KEY=%s\nVERIFY_CRAWL_LIMIT=%s\nVERIFY_IGNORE_LOG_PATTERN=%s\nVERIFY_ENVIRONMENT=%s\nBRANCH_MAIN=%s\nBRANCH_DEVELOP=%s\n' \
-  "$slug" "$source_" "$key" "$crawl" "$ignore" "$environment" "$main" "$develop"
+printf 'SLUG=%s\nSNAPSHOT_SOURCE=%s\nSNAPSHOT_KEY=%s\nVERIFY_CRAWL_LIMIT=%s\nVERIFY_IGNORE_LOG_PATTERN=%s\nVERIFY_ENVIRONMENT=%s\nBRANCH_MAIN=%s\nBRANCH_DEVELOP=%s\nDATABASE_TYPE=%s\nDATABASE_VERSION=%s\n' \
+  "$slug" "$source_" "$key" "$crawl" "$ignore" "$environment" "$main" "$develop" "$db_type" "$db_version"
