@@ -120,6 +120,32 @@ test_mariadb_clients() {
   assert_eq "$(client_lines)" "$(grep -c '^DOCKER exec -i scr$' "$T/log")" "every client call went through docker exec -i scr"
 }
 
+test_mariadb_tunnel_skips_cert_check() {
+  make_shims
+  printf '#!/usr/bin/env bash\nsleep 30\n' > "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+  run_script DATABASE_TYPE=mariadb SSH_HOST=bastion SSH_USER=u SSH_KEY=k
+  assert_eq 0 "$CODE" "exit code"
+  local source_calls with_flag
+  source_calls="$(grep -cE '^M(QUERY|DUMP) .*--port=3309 ' "$T/log")"
+  with_flag="$(grep -E '^M(QUERY|DUMP) .*--port=3309 ' "$T/log" | grep -c -- '--skip-ssl-verify-server-cert')"
+  [ "$source_calls" -gt 0 ]; assert_eq 0 $? "source calls went through the tunnel"
+  assert_eq "$source_calls" "$with_flag" "every source call through the tunnel skips the cert check"
+}
+
+test_mariadb_direct_keeps_cert_check() {
+  make_shims
+  run_script DATABASE_TYPE=mariadb
+  assert_eq 0 "$CODE" "exit code"
+  grep -q -- '--skip-ssl-verify-server-cert' "$T/log"; assert_eq 1 $? "no cert-check skip without a tunnel"
+}
+
+test_mysql_tunnel_unchanged() {
+  make_shims
+  printf '#!/usr/bin/env bash\nsleep 30\n' > "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+  run_script SSH_HOST=bastion SSH_USER=u SSH_KEY=k
+  grep -q -- '--skip-ssl-verify-server-cert' "$T/log"; assert_eq 1 $? "mysql flags unchanged"
+}
+
 test_bad_database_type() {
   make_shims
   run_script DATABASE_TYPE=postgres

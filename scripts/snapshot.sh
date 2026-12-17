@@ -36,6 +36,10 @@ if [ -n "${SSH_HOST:-}" ]; then
 fi
 
 conn=(--host="$host" --port="$port" --protocol=TCP --user="$DB_USER" --password="$DB_PASSWORD")
+# MariaDB 11.4 clients require a verified TLS connection by default and fail against a server without TLS.
+# Through the SSH tunnel the traffic is already encrypted, so skip the certificate check there (TLS is
+# still used when the server offers it). Without a tunnel the check stays on.
+if [ "$DATABASE_TYPE" = mariadb ] && [ -n "${SSH_HOST:-}" ]; then conn+=(--skip-ssl-verify-server-cert); fi
 dump_opts=(--single-transaction --quick --no-tablespaces --skip-triggers "${gtid[@]+"${gtid[@]}"}" --lock-tables=false)
 
 # Tables whose rows never leave the source: their CREATE TABLE is dumped in a second pass so the
